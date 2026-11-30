@@ -37,8 +37,8 @@
     (cleanings have to be created within 15 minutes of their work order). If
     the arrival can't be read, the button works as usual.
 
-  - Template (Check-In Guide Basics, Nov 27, 2026): a Template button under
-    the check-in's Notes box (Additional details) opens a large form with the
+  - Template (Check-In Guide Basics, Nov 27, 2026): a Template chip floating
+    above the top right corner of the check-in's Notes box (Additional details) opens a large form with the
     guide's questions: device and color, what we're doing, who's paying /
     quote, what the customer understands (diag fee, high risk policy, data
     loss, water damage policy, other), what works and what doesn't (or "All
@@ -98,11 +98,10 @@ AE.shard({
       #${TPL_ID} .sg-confirm { width:min(760px, 100%); } #${TPL_ID} .grid { grid-template-columns:1fr; }
       #${TPL_ID} .chips { display:flex; flex-wrap:wrap; gap:8px 16px; }
       #${TPL_ID} :is(input:not([type=checkbox]), textarea) { width:100%; box-sizing:border-box; } #${TPL_ID} textarea { min-height:96px; } #${TPL_ID} textarea.why { min-height:160px; }
-      /* A tab hanging off the Notes box's lower right edge, joined to its border. */
-      .ae-tpl-tab { display:flex; justify-content:flex-end; max-width:100%; box-sizing:border-box; margin-top:-1px; }
-      #${TPL_BTN} { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 12px 0 6px; margin:0 12px 0 0; cursor:pointer;
-        border:1px solid var(--aui-outline, #8b8b8f); border-top:none; border-radius:0 0 10px 10px;
-        background:var(--aui-surface, #fff); color:var(--aui-on-surface, #1a1c1e); font:600 13px/1 inherit; }
+      /* A chip floating just above the Notes box's top right corner; it takes no space. */
+      #${TPL_BTN} { position:absolute; z-index:2; display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px 0 3px; margin:0; cursor:pointer;
+        border:1px solid var(--aui-outline, #c6c6ca); border-radius:10000rem; background:var(--aui-surface, #fff); color:var(--aui-on-surface, #1a1c1e);
+        font:600 13px/1 inherit; white-space:nowrap; box-sizing:border-box; }
       #${TPL_BTN}:hover { background:var(--aui-neutral-soft, #f1f0f4); }
       #${TPL_BTN} .sg-aicon { width:22px; height:22px; border-radius:50%; display:block; }
       .ae-return-notes { font-size:14px; line-height:1.45; }
@@ -568,39 +567,33 @@ AE.shard({
       document.body.append(scrim);
       inputs.device.focus();
     }
-    // The button: a tab on the Notes box's lower right edge. It goes right after the box itself: the outermost wrapper of the
-    // textarea that holds neither the field's label nor its helper text / counter (those sit outside the box). Inserting it
-    // next to the textarea instead would put it inside the box's border.
-    function boxOf(box) {
-      // First choice: the outermost element under the label's wrapper that draws a border (or holds the fieldset that does).
-      const drawn = (el) => { const c = getComputedStyle(el); return ['Top', 'Bottom'].every((k) => parseFloat(c['border' + k + 'Width']) > 0 && c['border' + k + 'Style'] !== 'none')
-        || [...el.children].some((x) => x.tagName === 'FIELDSET'); };
-      let bordered = null;
-      for (let p = box, i = 0; p && p !== document.body && i < 5; p = p.parentElement, i++) {
-        if (p !== box && [...p.querySelectorAll('label')].some((l) => !l.contains(box))) break;
-        if (drawn(p)) bordered = p;
-      }
-      if (bordered) return bordered;
-      let edge = box;
-      for (let p = box.parentElement, i = 0; p && p !== document.body && i < 5; p = p.parentElement, i++) {
-        const others = [...p.querySelectorAll('label, legend, p, small, [class*="helper" i], [class*="count" i], [class*="hint" i]')]
-          .filter((x) => !x.contains(box) && !x.closest('fieldset') && x.offsetParent && x.textContent.trim());
-        if (others.length) break;
-        edge = p;
-      }
-      return edge;
-    }
+    // The button: a chip floating just above the Notes box's top right corner, over the label row. It is positioned from the
+    // textarea's parent and takes no space, so Portal's layout and the box itself are untouched.
+    const CHIP_GAP = 6;
     function drawTemplateButton() {
-      const old = document.getElementById(TPL_BTN);
+      let chip = document.getElementById(TPL_BTN);
       const box = location.pathname === '/check-in' ? notesBox() : null;
-      if (!box) { old?.closest('.ae-tpl-tab')?.remove(); return; }
-      const edge = boxOf(box);
-      const width = edge.offsetWidth + 'px'; // as wide as the box, so the tab lines up with its right edge
-      const tab = old && old.closest('.ae-tpl-tab');
-      if (tab && tab.isConnected && tab.previousElementSibling === edge) { if (tab.style.width !== width) tab.style.width = width; return; }
-      tab?.remove();
-      edge.after(h('div', { class: 'sg ae-tpl-tab', style: 'width:' + width },
-        h('button', { id: TPL_BTN, type: 'button', onclick: templateForm, html: AE.actionIcon('checkinDrafts', 22) }, 'Template')));
+      if (!box) { chip?.remove(); return; }
+      // The visible box can be a wrapper around the textarea (border or fieldset). The chip hangs off that wrapper's parent,
+      // outside the box, so a box that clips its overflow can't cut it off.
+      let edge = box;
+      for (let p = box.parentElement, i = 0; p && p !== document.body && i < 3; p = p.parentElement, i++) {
+        const c = getComputedStyle(p);
+        if (parseFloat(c.borderTopWidth) > 0 || [...p.children].some((x) => x.tagName === 'FIELDSET')) { edge = p; break; }
+        if ([...p.querySelectorAll('label')].some((l) => !l.contains(box))) break;
+      }
+      const host = edge.parentElement;
+      if (!chip || chip.parentElement !== host || chip._box !== box) {
+        chip?.remove();
+        chip = h('button', { id: TPL_BTN, class: 'sg', type: 'button', title: 'Template', onclick: templateForm, html: AE.actionIcon('checkinDrafts', 22) }, 'Template');
+        chip._box = box;
+        if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+        host.append(chip);
+      }
+      const hr = host.getBoundingClientRect(), er = edge.getBoundingClientRect();
+      const top = Math.round(er.top - hr.top - chip.offsetHeight - CHIP_GAP) + 'px', right = Math.round(hr.right - er.right) + 'px';
+      if (chip.style.top !== top) chip.style.top = top;
+      if (chip.style.right !== right) chip.style.right = right;
     }
 
     // ------------------------------------------------------------ finished: the work order left Initial check-in
