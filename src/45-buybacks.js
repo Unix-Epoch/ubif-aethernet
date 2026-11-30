@@ -40,9 +40,10 @@
   Import pullbacks: on a buyback order's "Add buyback parts" popout, adds the parts of a Pullbacks run (Elusive Jump,
   src/66-pullbacks.js; dev-only, so the button shows only where AE.pullbacks exists). The source is the last completed run
   (AE.pullbacks.lastRun) or a results .xlsx the user picks; either way the parts are the ones marked in Portal
-  (AE.pullbacks.importable). Each part is added the way a person would: its row's own "+" is clicked, on the Buybacks tab and
-  then the Damaged tab, waiting for the row to leave the list, so Portal makes its own calls and only its eligible parts are
-  added. A part already among the order's lines is left alone; one in neither tab is listed as Not eligible.
+  (AE.pullbacks.importable). Each part is added and marked scanned with the two calls a scan makes (AE.buybacks.addAndScan),
+  only when it is a row of the Buybacks tab or then the Damaged tab (Portal makes no call for a part it won't take); the list is
+  refreshed after each tab. A part already among the order's lines is left alone; one in neither tab is listed as Not eligible,
+  and one Portal refused shows Portal's message.
 */
 AE.buybacks = {
   isLabel: (v) => /^B-\S+$/i.test(String(v || '').trim()),
@@ -278,7 +279,7 @@ AE.shard({
       if (res && bar._report._res !== res) {
         bar._report._res = res;
         bar._report.replaceChildren(h('tr', null, h('th', null, 'Serial number'), h('th', null, 'Description'), h('th')),
-          ...res.failed.map((x) => h('tr', null, h('td', null, x.serial), h('td', null, x.description), h('td', null, why))));
+          ...res.failed.map((x) => h('tr', null, h('td', null, x.serial), h('td', null, x.description), h('td', null, x.message || why))));
       }
       const canPhone = mode() === 'buyback' && !!link() && !!orderNo() && onBuybacks && !imp.on && !imp.result;
       bar._phone.style.display = canPhone && !phone.run ? '' : 'none';
@@ -426,6 +427,14 @@ AE.shard({
       await sleep(600); // the list loads after the tab switches
       return ok;
     }
+    // Switch away and back so the list drops what was just added (read-only, as recover()).
+    async function bounce(re) {
+      const modal = getModal(), other = modal && tabButtons(modal, /^(buybacks|damaged)\s*\(\d+\)$/i).find((b) => !re.test((b.innerText || '').trim()));
+      if (!other) return;
+      try { other.click(); } catch (_) {}
+      await sleep(400);
+      await showTab(re);
+    }
     async function importRun(items) {
       if (state.running || phone.run || !orderNo()) return;
       if (AE.status.blocked('buybacks')) return;
@@ -435,34 +444,30 @@ AE.shard({
       for (const k of [...want.keys()]) if (have.has(k)) want.delete(k);
       Object.assign(imp, { on: true, total: want.size, added: 0, last: '', result: null });
       state.running = true; state.cancel = false; state.status = '';
-      const tries = new Map(), t0 = Date.now();
-      let clicks = 0;
+      const order = orderNo(), errors = [], t0 = Date.now();
+      let calls = 0;
       refreshToolbar();
       try {
         for (const re of [/^buybacks\s*\(\d+\)$/i, /^damaged\s*\(\d+\)$/i]) {
           if (!want.size || state.cancel || !(await showTab(re))) continue;
-          while (want.size && !state.cancel && Date.now() - t0 < WALL_MS && clicks < HARD_CAP) {
-            const modal = getModal(), table = modal && getTable(modal);
-            if (!table) break;
-            const next = getRows(table).find((r) => want.has(normSerial(r.serial)) && (tries.get(normSerial(r.serial)) || 0) < MAX_TRIES);
-            if (!next) {
-              // The list empties for a moment while it refetches after an add.
-              const empty = getRows(table).length === 0;
-              const more = await waitUntil(() => { const t = getTable(getModal()); return t && getRows(t).some((r) => want.has(normSerial(r.serial)) && (tries.get(normSerial(r.serial)) || 0) < MAX_TRIES); }, empty ? REFRESH_MS : 1500);
-              if (!more) break;
-              continue;
-            }
-            const key = normSerial(next.serial);
-            tries.set(key, (tries.get(key) || 0) + 1);
-            try { next.btn.click(); } catch (_) {}
-            clicks++;
-            const gone = await waitUntil(() => { const t = getTable(getModal()); return !t || !getRows(t).some((r) => normSerial(r.serial) === key); }, SETTLE_MS);
-            if (gone) { imp.added++; imp.last = next.serial; want.delete(key); refreshToolbar(); }
+          const table = getTable(getModal());
+          // Only parts that are rows of this tab get a call (Portal makes none for a part it won't take).
+          const rows = table ? getRows(table).filter((r) => want.has(normSerial(r.serial))) : [];
+          for (const r of rows) {
+            if (state.cancel || Date.now() - t0 > WALL_MS || calls >= HARD_CAP || orderNo() !== order) break;
+            const key = normSerial(r.serial), it = want.get(key);
+            if (!it) continue;
+            calls++;
+            const res = await AE.buybacks.addAndScan(call, order, r.serial);
+            want.delete(key);
+            if (res.state === 'added') { imp.added++; imp.last = r.serial; } else errors.push(Object.assign({}, it, { message: res.message }));
+            refreshToolbar();
             await sleep(GAP_MS);
           }
+          if (rows.length) await bounce(re);
         }
       } finally {
-        imp.result = { added: imp.added, failed: [...want.values()], stopped: state.cancel };
+        imp.result = { added: imp.added, failed: errors.concat([...want.values()]), stopped: state.cancel };
         imp.on = false; state.running = false; state.cancel = false;
         refreshToolbar();
       }
