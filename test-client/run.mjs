@@ -46,6 +46,19 @@ const router = (routes) => (url, init = {}) => {
 };
 const posted = (log, re, method = 'POST') => log.filter((r) => r.method === method && re.test(r.url));
 
+// ================================================================== AE.h
+await t('h: nested child arrays append as nodes, not "[object …]" text (Pullbacks summary rows)', async () => {
+  const { AE, ctx } = load(['00-core.js']);
+  ctx.document.createElement = (tag) => {
+    const kids = [];
+    return { tag, nodeType: 1, kids, setAttribute() {}, hasAttribute: () => false, append(...k) { kids.push(...k); }, get textContent() { return kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(''); } };
+  };
+  const rows = [['Total items', 3], ['Skipped', 1]];
+  const sum = AE.h('div', { class: 'sum' }, rows.map(([k, v]) => [AE.h('span', null, k), AE.h('span', null, String(v))]));
+  assert.deepEqual(sum.kids.map((k) => k.tag), ['span', 'span', 'span', 'span']);
+  assert.equal(sum.textContent, 'Total items3Skipped1');
+});
+
 // ================================================================== AE.api
 await t('api: a JSON answer comes back; a write\'s empty body is null', async () => {
   const { AE } = load(['00-core.js'], { fetch: router([['GET', /^\/a$/, ok({ x: 1 })], ['PUT', /^\/a$/, { status: 200, body: '' }]]) });
