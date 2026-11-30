@@ -37,8 +37,8 @@
     (cleanings have to be created within 15 minutes of their work order). If
     the arrival can't be read, the button works as usual.
 
-  - Template (Check-In Guide Basics, Nov 27, 2026): a Template chip in the
-    top right corner of the check-in's Notes box (Additional details) opens a large form with the
+  - Template (Check-In Guide Basics, Nov 27, 2026): a Template chip floating
+    above the top right corner of the check-in's Notes box (Additional details) opens a large form with the
     guide's questions: device and color, what we're doing, who's paying /
     quote, what the customer understands (diag fee, high risk policy, data
     loss, water damage policy, other), what works and what doesn't (or "All
@@ -98,7 +98,7 @@ AE.shard({
       #${TPL_ID} .sg-confirm { width:min(760px, 100%); } #${TPL_ID} .grid { grid-template-columns:1fr; }
       #${TPL_ID} .chips { display:flex; flex-wrap:wrap; gap:8px 16px; }
       #${TPL_ID} :is(input:not([type=checkbox]), textarea) { width:100%; box-sizing:border-box; } #${TPL_ID} textarea { min-height:96px; } #${TPL_ID} textarea.why { min-height:160px; }
-      /* A chip floating in the Notes box's top right corner; the box gets right padding so text never runs under it. */
+      /* A chip floating just above the Notes box's top right corner; it takes no space. */
       #${TPL_BTN} { position:absolute; z-index:2; display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px 0 3px; margin:0; cursor:pointer;
         border:1px solid var(--aui-outline, #c6c6ca); border-radius:10000rem; background:var(--aui-surface, #fff); color:var(--aui-on-surface, #1a1c1e);
         font:600 13px/1 inherit; white-space:nowrap; box-sizing:border-box; }
@@ -567,33 +567,33 @@ AE.shard({
       document.body.append(scrim);
       inputs.device.focus();
     }
-    // The button: a chip floating in the Notes box's top right corner, placed over the textarea from its parent (so Portal's
-    // own layout is untouched), and the textarea gets right padding the chip's width, so text wraps before reaching it.
-    const CHIP_GAP = 8;
+    // The button: a chip floating just above the Notes box's top right corner, over the label row. It is positioned from the
+    // textarea's parent and takes no space, so Portal's layout and the box itself are untouched.
+    const CHIP_GAP = 6;
     function drawTemplateButton() {
       let chip = document.getElementById(TPL_BTN);
       const box = location.pathname === '/check-in' ? notesBox() : null;
-      if (!box) {
-        if (chip) { const ta = chip._box; if (ta && ta.isConnected) ta.style.paddingRight = chip._pad || ''; chip.remove(); }
-        return;
+      if (!box) { chip?.remove(); return; }
+      // The visible box can be a wrapper around the textarea (border or fieldset). The chip hangs off that wrapper's parent,
+      // outside the box, so a box that clips its overflow can't cut it off.
+      let edge = box;
+      for (let p = box.parentElement, i = 0; p && p !== document.body && i < 3; p = p.parentElement, i++) {
+        const c = getComputedStyle(p);
+        if (parseFloat(c.borderTopWidth) > 0 || [...p.children].some((x) => x.tagName === 'FIELDSET')) { edge = p; break; }
+        if ([...p.querySelectorAll('label')].some((l) => !l.contains(box))) break;
       }
-      const host = box.parentElement;
+      const host = edge.parentElement;
       if (!chip || chip.parentElement !== host || chip._box !== box) {
         chip?.remove();
         chip = h('button', { id: TPL_BTN, class: 'sg', type: 'button', title: 'Template', onclick: templateForm, html: AE.actionIcon('checkinDrafts', 22) }, 'Template');
-        chip._box = box; chip._pad = box.style.paddingRight;
-        box.style.boxSizing = 'border-box'; // the added padding stays inside the box's width
+        chip._box = box;
         if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
         host.append(chip);
       }
-      // The textarea's own box, measured from the host: right inset = the host's inner width minus the textarea's right edge.
-      const cs = getComputedStyle(box), scrollbar = Math.max(0, box.offsetWidth - box.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth));
-      const top = box.offsetTop + CHIP_GAP + 'px', right = host.clientWidth - (box.offsetLeft + box.offsetWidth) + scrollbar + CHIP_GAP + 'px'; // clear of a scrollbar
+      const hr = host.getBoundingClientRect(), er = edge.getBoundingClientRect();
+      const top = Math.round(er.top - hr.top - chip.offsetHeight - CHIP_GAP) + 'px', right = Math.round(hr.right - er.right) + 'px';
       if (chip.style.top !== top) chip.style.top = top;
       if (chip.style.right !== right) chip.style.right = right;
-      const basePad = parseFloat(chip._pad) || parseFloat(cs.paddingLeft) || 12;
-      const pad = Math.round(chip.offsetWidth + CHIP_GAP * 2 + Math.max(0, basePad - CHIP_GAP)) + 'px';
-      if (box.style.paddingRight !== pad) box.style.paddingRight = pad;
     }
 
     // ------------------------------------------------------------ finished: the work order left Initial check-in
