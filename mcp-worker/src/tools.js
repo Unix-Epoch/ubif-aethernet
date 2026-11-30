@@ -1,0 +1,176 @@
+/*
+  The connector's tools. Read only, plain data only (phase 1: no notes, no customer details).
+
+  Most tools are the phone API's own routes (tracker-worker/src/mobile-*.js, already tested and already free of customer details and
+  sealed data), called in-process with the signed-in person as a "device" whose stores are the ones they may see. That device has no
+  wrapped store keys (agent_keys), so even a sealed=1 / cards=1 request could return nothing sealed, and no tool sends either.
+  `query` is the owner-only SQL tool (src/sql.js).
+
+  Stores: a person sees what the admin site lets them see (access.js: scope 'all' = every store in store_access, else their list).
+  A tool's `store` defaults to the home store (HOME_STORE when visible, else their first store).
+  Pages: each tool needs one of its pages on the person's access (developers have them all).
+*/
+import { homeApi } from '../../tracker-worker/src/mobile.js';
+import { woApi } from '../../tracker-worker/src/mobile-wo.js';
+import { retraceApi } from '../../tracker-worker/src/mobile-retrace.js';
+import { trendsApi } from '../../tracker-worker/src/mobile-trends.js';
+import { pricesApi } from '../../tracker-worker/src/mobile-prices.js';
+import { runQuery, queryDescription } from './sql.js';
+
+export const toolError = (message) => Object.assign(new Error(message), { status: 400 });
+
+// The helpers the phone routes expect (tracker-worker/src/index.js passes its own; these behave the same for GET routes).
+const H = {
+  json: (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+  fail: (status, error) => new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } }),
+  int: (v) => (Number.isInteger(v) ? v : (typeof v === 'string' && /^\d{1,12}$/.test(v) ? Number(v) : null)),
+  clean: (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : ''),
+  iso: (v) => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)?$/.test(v) ? v.slice(0, 40) : null),
+  now: () => new Date().toISOString(),
+  readJson: async () => ({}),
+  log: async () => {},
+};
+
+// The stores this person may see, and their home store.
+export async function storesFor(env, who) {
+  let ids;
+  if (who.owner || who.scope === 'all') {
+    const A = env.AE;
+    ids = A ? (await A.prepare('SELECT store FROM store_access ORDER BY store').all().catch(() => ({ results: [] }))).results.map((r) => Number(r.store)) : [];
+  } else ids = (who.stores || []).map(Number);
+  const pref = Number(env.HOME_STORE || 914);
+  return { stores: ids, home: ids.includes(pref) ? pref : (ids[0] ?? null) };
+}
+
+function storeOf(ctx, v, allowAll = false) {
+  if (v === undefined || v === null || v === '') { if (ctx.home == null) throw toolError('no stores on your access'); return ctx.home; }
+  if (allowAll && v === 'all') return 'all';
+  const n = Number(v);
+  if (!Number.isInteger(n) || !ctx.stores.includes(n)) throw toolError('store must be one of ' + ctx.stores.join(', ') + (allowAll ? ' or "all"' : ''));
+  return n;
+}
+
+// Calls a phone route in-process and returns its JSON, or throws its error.
+async function phone(ctx, handler, path, params = {}) {
+  const url = new URL('https://connector.internal/v1/agents/m' + path);
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+  const req = new Request(url, { method: 'GET' });
+  const r = handler === homeApi
+    ? await homeApi(req, ctx.env, url, { owner: false, scope: 'stores', stores: ctx.stores, email: ctx.who.email }, {})
+    : await handler(req, ctx.env, url, ctx.device, H);
+  const j = await r.json().catch(() => null);
+  if (r.status >= 400) throw toolError((j && j.error) || 'failed (' + r.status + ')');
+  return j;
+}
+
+const STORE = { description: 'Store number. Defaults to the home store.', type: 'integer' };
+const STORE_OR_ALL = { description: 'Store number, or "all" for every store you can see. Defaults to the home store.', oneOf: [{ type: 'integer' }, { type: 'string', enum: ['all'] }] };
+const LIMIT = { type: 'integer', minimum: 1, maximum: 100, description: 'Rows per page (default 25).' };
+const AFTER = { type: 'string', description: 'The "next" cursor from the previous page.' };
+const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+
+export const TOOLS = [
+  {
+    name: 'work_orders', title: 'Work orders', pages: ['wos'],
+    description: 'Work orders as Portal lists them: open ones by default, or recently closed / all closed. Each row: status, lane, statusSince, bin, device, program, issues, attention (warning / urgent), outcome, cart value, nextUpdate, slaEnd, created / updated / closed times, note count, Waymark tags and follow-up (open only). Customer names are not included. Lanes: order = Need to order; start = Ready for work / Ready for Diag; work = Diagnostics to Repair summary; wait = Awaiting item / device / callback and other waits; rfp = Ready for pickup. Pages with "next".',
+    inputSchema: obj({
+      store: STORE_OR_ALL,
+      state: { type: 'string', enum: ['open', 'recent', 'closed'], description: 'open (default), recent (closed in the last closed_days days) or closed (every closed one, newest first).' },
+      lanes: { type: 'array', items: { type: 'string', enum: ['order', 'start', 'work', 'wait', 'rfp'] }, description: 'Open only: keep these lanes.' },
+      followups_due: { type: 'boolean', description: 'Open only: keep work orders whose Waymark follow-up is due today or overdue.' },
+      sort: { type: 'string', enum: ['status', 'updated', 'closed'], description: 'status (open default), updated, or closed (recent / closed default).' },
+      closed_days: { type: 'integer', minimum: 1, maximum: 14, description: 'For state recent (default 7).' },
+      limit: LIMIT, after: AFTER,
+    }),
+    run: (ctx, a) => phone(ctx, woApi, '/wo', { store: storeOf(ctx, a.store, true), state: a.state, lane: Array.isArray(a.lanes) && a.lanes.length ? a.lanes.join(',') : null,
+      followups: a.followups_due ? 1 : null, sort: a.sort, closedDays: a.closed_days, limit: a.limit, after: a.after }),
+  },
+  {
+    name: 'find_work_order', title: 'Find a work order by number', pages: ['wos'],
+    description: 'Work orders whose number is or starts with these digits, open and closed.',
+    inputSchema: obj({ number: { type: 'string', pattern: '^[1-9]\\d{2,11}$', description: '3 to 12 digits, no leading zero.' }, store: STORE_OR_ALL }, ['number']),
+    run: (ctx, a) => phone(ctx, woApi, '/wo/find', { q: a.number, store: a.store === undefined ? 'all' : storeOf(ctx, a.store, true) }),
+  },
+  {
+    name: 'work_order', title: 'One work order', pages: ['wos'],
+    description: 'One work order: its row plus the status timeline (how long in each status), cart lines, parts sold, status and next-update changes, Waymark tags and follow-up. Notes and customer details are not included.',
+    inputSchema: obj({ wo: { type: 'integer', minimum: 1, description: 'Work order number.' }, store: STORE }, ['wo']),
+    run: (ctx, a) => phone(ctx, woApi, '/wo/' + storeOf(ctx, a.store) + '/' + Number(a.wo)),
+  },
+  {
+    name: 'store_summary', title: 'Store summary', pages: ['wos', 'sales', 'metrics'],
+    description: "Today at a glance (Linkpearl's Home): sales today / yesterday / last 7 store days, sales per labor hour, open work orders per lane, the Ready for pickup table (value, count, ages), cleaning rate, and how fresh the data is (asOf, stale). null means no data, not zero.",
+    inputSchema: obj({ store: STORE_OR_ALL }),
+    run: (ctx, a) => phone(ctx, homeApi, '/home', { store: storeOf(ctx, a.store, true) }),
+  },
+  {
+    name: 'trends', title: 'Trends', pages: ['sales', 'metrics'],
+    description: 'Sales, sales per labor hour, cleaning rate and Ready for pickup for a calendar week (Sunday to Saturday), month or year, against the one before, with a series per day or month.',
+    inputSchema: obj({ store: STORE_OR_ALL, period: { type: 'string', enum: ['week', 'month', 'year'], description: 'Default week.' }, at: { type: 'string', pattern: '^\\d{4}-\\d\\d-\\d\\d$', description: 'A day inside the period (YYYY-MM-DD, store time). Default today.' } }),
+    run: (ctx, a) => phone(ctx, trendsApi, '/trends', { store: storeOf(ctx, a.store, true), period: a.period, at: a.at }),
+  },
+  {
+    name: 'inventory_search', title: 'Inventory search', pages: ['retrace'],
+    description: 'Retrace inventory items, most recent movement first: item number, name, category, on hand / available, last movement. q matches the start of an item number or part of a name; a full label (e.g. 176255-0000514371) jumps to its item.',
+    inputSchema: obj({ store: STORE, q: { type: 'string', maxLength: 60 }, limit: LIMIT, after: AFTER }),
+    run: (ctx, a) => phone(ctx, retraceApi, '/retrace/items', { store: storeOf(ctx, a.store), q: a.q, limit: a.limit, after: a.after }),
+  },
+  {
+    name: 'inventory_item', title: 'Inventory item', pages: ['retrace'],
+    description: 'One item: name, quantities, its labels grouped by where they stand now (in = in stock, wo = on a work order, out = sold / gone, q = quarantine, bad = defective), and recent movements.',
+    inputSchema: obj({ store: STORE, item: { type: 'string', maxLength: 40, description: 'Item number, e.g. 176255.' }, group: { type: 'string', enum: ['in', 'wo', 'out', 'q', 'bad'], description: 'Only labels in this group.' } }, ['item']),
+    run: (ctx, a) => phone(ctx, retraceApi, '/retrace/item/' + storeOf(ctx, a.store) + '/' + encodeURIComponent(String(a.item)), { group: a.group }),
+  },
+  {
+    name: 'inventory_label', title: 'Inventory label', pages: ['retrace'],
+    description: 'One inventory label (a single serialised unit): where it is now and every movement it has had (received, reserved, used on a work order, sold, transferred...).',
+    inputSchema: obj({ store: STORE, label: { type: 'string', maxLength: 60, description: 'The label, e.g. 176255-0000514371 or B-<item>-<digits>.' } }, ['label']),
+    run: (ctx, a) => phone(ctx, retraceApi, '/retrace/label/' + storeOf(ctx, a.store) + '/' + encodeURIComponent(String(a.label))),
+  },
+  {
+    name: 'purchase_orders', title: 'Purchase orders', pages: ['retrace'],
+    description: 'Purchase orders, newest first: status, vendor, dates, quantities ordered / shipped / received.',
+    inputSchema: obj({ store: STORE, limit: LIMIT, after: AFTER }),
+    run: (ctx, a) => phone(ctx, retraceApi, '/retrace/pos', { store: storeOf(ctx, a.store), limit: a.limit, after: a.after }),
+  },
+  {
+    name: 'prices', title: 'Price sheet', pages: ['wos'],
+    description: "The store's Price sheet: without device, the list of devices on it; with device (e.g. \"iPhone 15 Pro\"), that device's prices by repair.",
+    inputSchema: obj({ store: STORE, device: { type: 'string', maxLength: 80 } }),
+    run: (ctx, a) => phone(ctx, pricesApi, '/prices', { store: storeOf(ctx, a.store), q: a.device }),
+  },
+  {
+    name: 'query', title: 'SQL query', pages: ['owner'],
+    description: queryDescription(),
+    inputSchema: obj({ sql: { type: 'string', maxLength: 8000 } }, ['sql']),
+    run: (ctx, a) => runQuery(ctx.env, a.sql),
+  },
+];
+
+export const allowed = (who, tool) => who.owner || (!tool.pages.includes('owner') && tool.pages.some((p) => who.pages.includes(p)));
+
+export const listFor = (who) => TOOLS.filter((t) => allowed(who, t)).map((t) => ({
+  name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true, openWorldHint: false },
+}));
+
+// Light argument check against the tool's schema (types, enums, required, no unknown keys); the routes check the rest.
+export function checkArgs(tool, a) {
+  if (a == null) a = {};
+  if (typeof a !== 'object' || Array.isArray(a)) throw toolError('arguments must be an object');
+  const s = tool.inputSchema;
+  for (const k of Object.keys(a)) if (!s.properties[k]) throw toolError('unknown argument: ' + k);
+  for (const k of s.required) if (a[k] === undefined || a[k] === null) throw toolError(k + ' is required');
+  for (const [k, v] of Object.entries(a)) {
+    const p = s.properties[k];
+    const types = p.oneOf ? p.oneOf : [p];
+    const ok = types.some((t) => {
+      if (t.type === 'integer') return Number.isInteger(v) || (typeof v === 'string' && /^\d{1,12}$/.test(v) && !t.enum);
+      if (t.type === 'string') return typeof v === 'string' && (!t.enum || t.enum.includes(v)) && (!t.pattern || new RegExp(t.pattern).test(v)) && (!t.maxLength || v.length <= t.maxLength);
+      if (t.type === 'boolean') return typeof v === 'boolean';
+      if (t.type === 'array') return Array.isArray(v) && v.every((x) => !t.items.enum || t.items.enum.includes(x));
+      return false;
+    });
+    if (!ok) throw toolError('bad value for ' + k);
+  }
+  return a;
+}

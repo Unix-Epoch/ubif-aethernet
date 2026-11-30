@@ -100,7 +100,7 @@ assert.equal(all.filter((x) => x.store === 914).length, 3 + 7); assert.equal(all
   assert.equal(c.order, 2 + 1); assert.equal(c.start, 2); assert.equal(c.rfp, 2 + 1); assert.equal(c.work, 2 + 1); assert.equal(c.wait, 2);
 }
 const row1 = all.find((x) => x.wo === 7000001);
-assert.deepEqual(Object.keys(row1).sort(), ['attention', 'bin', 'cartDue', 'cartValue', 'closedAt', 'closedReason', 'createdAt', 'device', 'followUp', 'issues', 'lane', 'lastCartValue', 'notes', 'open', 'outcome', 'program', 'status', 'statusId', 'statusSince', 'store', 'tags', 'updatedAt', 'wo']);
+assert.deepEqual(Object.keys(row1).sort(), ['attention', 'bin', 'cartDue', 'cartValue', 'closedAt', 'closedReason', 'createdAt', 'device', 'followUp', 'issues', 'lane', 'lastCartValue', 'nextUpdate', 'notes', 'open', 'outcome', 'program', 'slaEnd', 'status', 'statusId', 'statusSince', 'store', 'tags', 'updatedAt', 'wo']);
 { // issue names and attention from the list row: kept as sent (strings only, trimmed); none / no issues = null / []
   assert.deepEqual(row1.issues, ['Screen', 'Battery']); assert.equal(row1.attention, 'urgent');
   const row2 = all.find((x) => x.wo === 7000002); assert.deepEqual(row2.issues, []); assert.equal(row2.attention, null);
