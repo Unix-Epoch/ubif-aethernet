@@ -92,6 +92,21 @@ await test('csv export reads like xlsx', async () => {
   assert.equal(p.items[0].serial, 'S-9');
 });
 
+await test('import: only items marked in Portal, once each, by the serial that was marked', async () => {
+  const it = (o) => Object.assign(P.blank({ sku: 1, description: 'Part', serial: 'S-1' }), o);
+  const items = [
+    it({ serial: 'S-1', status: 'matched', scanned_serial: 'S-1', backend_status: 'success' }),
+    it({ serial: 'S-2', status: 'overridden', scanned_serial: 'X-2', backend_status: 'success' }),
+    it({ serial: 'S-3', status: 'matched', scanned_serial: 'S-3', backend_status: 'skipped-already-marked' }),
+    it({ serial: 'S-4', status: 'matched', scanned_serial: 'S-4', backend_status: 'failed' }),
+    it({ serial: 'S-5', status: 'skipped' }),
+    it({ serial: 'S-6', status: 'pending' }),
+    it({ serial: 's-1', status: 'matched', scanned_serial: 's-1', backend_status: 'success' }),
+  ];
+  assert.deepEqual(P.importable(items).map((x) => x.serial), ['S-1', 'X-2', 'S-3']);
+  assert.deepEqual(P.importable(items)[0], { serial: 'S-1', sku: '1', description: 'Part' });
+});
+
 await test('mark: request as scan_serials.py sends it', async () => {
   calls.length = 0;
   assert.deepEqual(await P.mark(100001, 'S-1', '900'), { ok: true, message: 'confirmed' });
