@@ -322,8 +322,12 @@ fun NoticeLine(text: String, icon: ImageVector, modifier: Modifier = Modifier, w
 
 /** Centred "Couldn't load" style block with a button. */
 @Composable
-fun StateMessage(text: String, modifier: Modifier = Modifier, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+fun StateMessage(text: String, modifier: Modifier = Modifier, actionLabel: String? = null, onAction: (() -> Unit)? = null, icon: ImageVector? = null, warn: Boolean = false) {
+    val c = Lp.colors
     Column(modifier.fillMaxWidth().padding(horizontal = LpSpacing.L, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(LpSpacing.L)) {
+        if (icon != null) Box(Modifier.size(72.dp).background(if (warn) c.warnBg else c.accSoft, CircleShape), contentAlignment = Alignment.Center) {
+            LpIcon(icon, null, Modifier.size(30.dp), tint = if (warn) c.warn else c.onAccSoft)
+        }
         Text(text, style = LpType.Row.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = Lp.colors.fg)
         if (actionLabel != null && onAction != null) PillButton(actionLabel, onAction)
     }

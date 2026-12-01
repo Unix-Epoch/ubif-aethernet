@@ -76,6 +76,7 @@ import dev.aethernet.linkpearl.feature.scanner.ScannerPrefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlin.math.roundToInt
+import dev.aethernet.linkpearl.core.design.LpIcons
 
 /** Serial labels are 1D codes (Code 128, sometimes Code 39 or 93). Product codes (UPC/EAN), QR and Data Matrix are left out unless a caller asks. */
 val SERIAL_FORMATS = listOf(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_CODE_93)
@@ -117,7 +118,7 @@ fun PullbackCamera(
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     if (!granted) {
         Box(Modifier.fillMaxSize().background(Lp.colors.surf3), contentAlignment = Alignment.Center) {
-            StateMessage("Camera is off", actionLabel = "Allow camera", onAction = { ask.launch(Manifest.permission.CAMERA) })
+            StateMessage("Camera is off", icon = LpIcons.Camera, actionLabel = "Allow camera", onAction = { ask.launch(Manifest.permission.CAMERA) })
         }
         return
     }

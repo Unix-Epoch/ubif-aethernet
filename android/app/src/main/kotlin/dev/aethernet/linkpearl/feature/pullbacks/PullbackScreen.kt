@@ -144,11 +144,11 @@ fun PullbackScreen(
             is PbUi.Scanning -> bottom {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (snap != null) {
-                        PillButton("Snap again", { snap = null; again = true }, Modifier.weight(1f), tonal = true)
+                        OutlineButton("Snap again", null, { snap = null; again = true }, Modifier.weight(1f))
                         PillButton("Done", { snap = null }, Modifier.weight(1f))
                     } else if (state.s.msg == PbMsg.Mismatch) {
                         OutlineButton("Skip", null, actions.onSkip, Modifier.weight(1f))
-                        PillButton("Accept anyway", actions.onAccept, Modifier.weight(1f), tonal = true)
+                        PillButton("Accept anyway", actions.onAccept, Modifier.weight(1f))
                     } else {
                         OutlineButton("Undo", LpIcons.Undo, actions.onUndo, Modifier.weight(1f))
                         OutlineButton("Skip", null, actions.onSkip, Modifier.weight(1f))
@@ -175,11 +175,12 @@ private fun Header(state: PbUi, onBack: () -> Unit) {
         Text("Pullbacks", style = LpType.Screen, color = Lp.colors.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
         if (s != null) {
             val n = Pullbacks.storeNum(s.store)
-            Row(Modifier.glass().padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (s.link != null) PcBadge(pc == true)
-                else if (n.isNotEmpty()) StoreNumber(n, storeColor(0))
-                Text(if (s.complete) "Done" else "${(s.idx ?: 0) + 1} / ${s.total}", style = LpType.Chip, color = Lp.colors.fg, maxLines = 1)
+            val badge: (@Composable () -> Unit)? = when {
+                s.link != null -> { { PcBadge(pc == true) } }
+                n.isNotEmpty() -> { { StoreNumber(n, storeColor(0)) } }
+                else -> null
             }
+            ProgressChip("${Fmt.count(s.done)} / ${Fmt.count(s.total)}", badge)
         }
     }
 }
@@ -280,12 +281,8 @@ private fun ColumnScope.ScanBody(
         val look = { code: String -> if (Pullbacks.norm(code) in done) SnapLook.Good else SnapLook.Other }
         SnapPhoto(snap, look, Modifier.fillMaxWidth().height(260.dp).clip(LpShapes.Card))
         SnapSummary(snap, look)
-    } else if (camera != null && !typing) {
-        Box(Modifier.fillMaxWidth().height(180.dp).clip(LpShapes.Card)) {
-            camera(cur.serial, { code -> if (System.currentTimeMillis() >= restUntil) actions.onScan(code) }, cameraSnap)
-        }
-    }
-    if (snap == null && (typing || camera == null)) ScanField(s.history.size to s.msg, actions.onScan)
+    } else ScanInput(typing, { typing = it }, s.history.size to s.msg, actions.onScan, "Scan serial",
+        camera?.let { cam -> { cam(cur.serial, { code -> if (System.currentTimeMillis() >= restUntil) actions.onScan(code) }, cameraSnap) } })
     when (s.msg) {
         PbMsg.Mismatch -> Message("Mismatch", s.last, bad = true)
         PbMsg.Empty -> Message("Empty scan", null)
@@ -296,7 +293,6 @@ private fun ColumnScope.ScanBody(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ProgressBar((s.total - s.pending).toFloat() / s.total.coerceAtLeast(1), c.acc, Modifier.weight(1f))
         if (s.count(PbStatus.Skipped) > 0) LpChip("${Fmt.count(s.count(PbStatus.Skipped))} skipped", tone = Tone.Warn)
-        if (camera != null) LpIconButton(if (typing) LpIcons.Camera else LpIcons.Keyboard, if (typing) "Camera" else "Type", { typing = !typing })
     }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = i)
     LaunchedEffect(i) { list.animateScrollToItem(i) }
@@ -350,14 +346,14 @@ private fun ItemRow(it: PbItem, sync: Pair<String, Tone>? = null) {
             Text(it.serial, style = LpType.Caption.copy(fontFamily = FontFamily.Monospace), color = c.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (sync != null) LpChip(sync.first, tone = sync.second)
-        else if (tick > 0.01f) Icon(LpIcons.Check, "Scanned", tint = c.good, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = tick; scaleY = tick })
-        else if (it.status == PbStatus.Skipped) Text("Skipped", style = LpType.Label, color = c.warn)
+        else if (tick > 0.01f) LpChip(if (it.status == PbStatus.Overridden) "Overridden" else "Scanned", Modifier.graphicsLayer { scaleX = tick; scaleY = tick }, tone = Tone.Good)
+        else if (it.status == PbStatus.Skipped) LpChip("Skipped", tone = Tone.Warn)
     }
 }
 
 /** A text field for typing or a keyboard-style barcode scanner (types, then Enter). Cleared after every entry. */
 @Composable
-internal fun ScanField(resetKey: Any, onScan: (String) -> Unit, placeholder: String = "Scan serial") {
+internal fun ScanField(resetKey: Any, onScan: (String) -> Unit, placeholder: String = "Scan serial", trailing: (@Composable () -> Unit)? = null) {
     val c = Lp.colors
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -371,9 +367,12 @@ internal fun ScanField(resetKey: Any, onScan: (String) -> Unit, placeholder: Str
         keyboardActions = KeyboardActions(onGo = { onScan(text); text = "" }, onDone = { onScan(text); text = "" }),
         modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder },
         decorationBox = { inner ->
-            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).glass().padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) Text(placeholder, style = LpType.Body, color = c.soft)
-                inner()
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).glass().padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (text.isEmpty()) Text(placeholder, style = LpType.Body, color = c.soft)
+                    inner()
+                }
+                trailing?.invoke()
             }
         },
     )

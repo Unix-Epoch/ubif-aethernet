@@ -92,6 +92,7 @@ fun DigestScreen(
             is DigestUi.Missing -> StateMessage(
                 when { ui.gone -> "Not found"; ui.offline -> "Offline"; else -> "Couldn't load" },
                 actionLabel = if (ui.gone) null else "Retry", onAction = if (ui.gone) null else onRetry,
+                icon = when { ui.gone -> LpIcons.Search; ui.offline -> LpIcons.WifiOff; else -> LpIcons.Warning }, warn = !ui.offline,
             )
             is DigestUi.Ready -> DigestBody(ui.alert, ui.alert.digest ?: DigestFacts(), names, onOpenWorkOrder)
         }

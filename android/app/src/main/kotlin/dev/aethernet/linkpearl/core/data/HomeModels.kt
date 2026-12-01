@@ -31,7 +31,7 @@ data class HomeData(
 @Serializable
 data class StoreRef(val id: Int, val name: String? = null) {
     /** "Name #id" as the store switcher shows it. */
-    val label: String get() = if (name.isNullOrBlank()) "#$id" else "$name #$id"
+    val label: String get() = dev.aethernet.linkpearl.core.design.Fmt.storeLabel(id, name)
 }
 
 @Serializable
@@ -89,5 +89,5 @@ data class ByStore(
     val sales: Double? = null,
     val splh: Double? = null,
 ) {
-    val label: String get() = if (name.isNullOrBlank()) "#$id" else "$name #$id"
+    val label: String get() = dev.aethernet.linkpearl.core.design.Fmt.storeLabel(id, name)
 }

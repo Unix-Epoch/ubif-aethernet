@@ -75,6 +75,7 @@ import dev.aethernet.linkpearl.feature.workorders.LoadView
 import dev.aethernet.linkpearl.feature.workorders.Problem
 import dev.aethernet.linkpearl.feature.workorders.canRetry
 import dev.aethernet.linkpearl.feature.workorders.problemText
+import dev.aethernet.linkpearl.feature.workorders.problemIcon
 
 data class TrendsActions(
     val onBack: () -> Unit = {},
@@ -187,10 +188,10 @@ private fun scopeIndex(state: TrendsUi): Int? = (state.scope as? StoreScope.One)
 private fun ColumnScope.Body(state: TrendsUi, actions: TrendsActions, content: @Composable ColumnScope.(TrendsData) -> Unit) {
     when (state.view) {
         LoadView.Loading -> { SkeletonCard(chart = true); SkeletonCard(); SkeletonCard() }
-        LoadView.Error -> StateMessage(problemText(state.problem), actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
+        LoadView.Error -> StateMessage(problemText(state.problem), icon = problemIcon(state.problem), warn = state.problem != Problem.Offline, actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
         LoadView.Ok -> {
             val d = state.data ?: return
-            if (d.empty) { StateMessage("No stores"); return }
+            if (d.empty) { StateMessage("No stores", icon = LpIcons.Store); return }
             state.problem?.let { p ->
                 if (p == Problem.Offline) NoticeLine(Fmt.offline(Fmt.clock(d.asOf, d.tz ?: "America/New_York", d.today)), LpIcons.WifiOff, Modifier.fillMaxWidth())
                 else NoticeLine(problemText(p), LpIcons.Warning, Modifier.fillMaxWidth(), warn = true, actionLabel = if (canRetry(p)) "Retry" else null, onAction = actions.onRefresh)

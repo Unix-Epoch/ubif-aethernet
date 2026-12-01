@@ -74,6 +74,7 @@ import dev.aethernet.linkpearl.feature.workorders.rememberTwoColumnCells
 import dev.aethernet.linkpearl.feature.workorders.twoColumnGap
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import dev.aethernet.linkpearl.feature.workorders.problemIcon
 
 data class RetraceActions(
     val onQuery: (String) -> Unit = {},
@@ -130,7 +131,7 @@ fun RetraceScreen(
         }
         when (state.load) {
             LoadView.Loading -> Column(Modifier.padding(LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) { repeat(4) { SkeletonRow() } }
-            LoadView.Error -> StateMessage(problemText(state.problem), actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
+            LoadView.Error -> StateMessage(problemText(state.problem), icon = problemIcon(state.problem), warn = state.problem != Problem.Offline, actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
             LoadView.Ok -> LpPullToRefresh(refreshing = state.refreshing, onRefresh = actions.onRefresh, modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = cells, state = gridState, modifier = Modifier.fillMaxSize(),

@@ -263,6 +263,14 @@ fun problemText(p: Problem?): String = when (p) {
     Problem.Server, null -> "Couldn't load"
 }
 
+/** The empty state's icon for a failure: offline, locked out, nothing there, or a warning. */
+fun problemIcon(p: Problem?) = when (p) {
+    Problem.Offline -> LpIcons.WifiOff
+    Problem.SignedOut, Problem.Forbidden, Problem.NoKey -> LpIcons.Lock
+    Problem.NotFound -> LpIcons.Search
+    else -> LpIcons.Warning
+}
+
 fun canRetry(p: Problem?): Boolean = p != Problem.SignedOut && p != Problem.Forbidden && p != Problem.NotFound
 
 /** A labelled value for the detail grid ("Program" / "Out Of Warranty"). */

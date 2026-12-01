@@ -89,7 +89,8 @@ class FormatTest {
         assertEquals("F", Fmt.dayLetter("2026-11-13"))
         assertEquals("S", Fmt.dayLetter("2026-11-08")) // Sunday
         assertEquals("Fri", Fmt.dayName("2026-11-13"))
-        assertEquals("Sandbox Store #999999", Fmt.storeLabel(999999, "Sandbox Store"))
+        assertEquals("Sandbox #999999", Fmt.storeLabel(999999, "Sandbox Store"))
+        assertEquals("Newport News #914", Fmt.storeLabel(914, "Newport News"))
         assertEquals("#326", Fmt.storeLabel(326, null))
     }
 }

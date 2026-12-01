@@ -58,6 +58,9 @@ import dev.aethernet.linkpearl.core.design.Tone
 import dev.aethernet.linkpearl.core.design.glass
 import dev.aethernet.linkpearl.core.design.rememberHaptics
 import dev.aethernet.linkpearl.core.nav.LocalNavInset
+import dev.aethernet.linkpearl.feature.pullbacks.PcBadge
+import dev.aethernet.linkpearl.feature.pullbacks.ProgressChip
+import dev.aethernet.linkpearl.feature.pullbacks.ScanInput
 import dev.aethernet.linkpearl.feature.workorders.OutlineButton
 import dev.aethernet.linkpearl.feature.workorders.StatusChip
 import dev.aethernet.linkpearl.feature.workorders.LocalWoClock
@@ -101,27 +104,28 @@ fun MorningCheckScreen(
     modifier: Modifier = Modifier,
     camera: (@Composable (onCode: (String) -> Unit) -> Unit)? = null,
     startEditing: Boolean = false,
-    startScanning: Boolean = false,
+    /** Unused: the camera is always shown now (kept so callers and screenshot tests still compile). */
+    @Suppress("UNUSED_PARAMETER") startScanning: Boolean = false,
     /** Customer names show only while the app is unlocked (as on Work orders). */
     names: Boolean = true,
 ) {
     val navInset = LocalNavInset.current
     var editing by rememberSaveable { mutableStateOf(startEditing) }
-    var scanning by rememberSaveable { mutableStateOf(startScanning) }
+    var typing by rememberSaveable { mutableStateOf(false) }
     val s = (state as? McUi.Checking)?.s
     Column(modifier.fillMaxSize()) {
-        Header(s, actions.onBack, if (camera != null && s != null && !s.complete) ({ scanning = !scanning }) else null, scanning)
+        Header(s, actions.onBack, (state as? McUi.Checking)?.online)
         Column(
             Modifier.weight(1f).fillMaxWidth().let { if (s != null && !s.complete) it else it.verticalScroll(rememberScrollState()) }
                 .padding(horizontal = LpSpacing.Gutter).padding(bottom = LpSpacing.M),
             verticalArrangement = Arrangement.spacedBy(LpSpacing.M),
         ) {
             when (state) {
-                McUi.NoLink -> StateMessage("No linked PC", actionLabel = "Linkshell", onAction = actions.onLinkshell)
+                McUi.NoLink -> StateMessage("No linked PC", icon = LpIcons.Link, actionLabel = "Linkshell", onAction = actions.onLinkshell)
                 is McUi.Start -> StartBody(state, actions)
                 is McUi.Waiting -> PcCard(state.pc, state.online)
-                is McUi.Ended -> StateMessage(when (state.reason) { "declined" -> "Declined on the PC"; "store" -> "Portal is on another store"; else -> "Stopped on the PC" })
-                is McUi.Checking -> if (state.s.complete) DoneBody(state.s) else CheckBody(state.s, if (scanning) camera else null, actions.onScan, names)
+                is McUi.Ended -> StateMessage(when (state.reason) { "declined" -> "Declined on the PC"; "store" -> "Portal is on another store"; else -> "Stopped on the PC" }, icon = LpIcons.Link)
+                is McUi.Checking -> if (state.s.complete) DoneBody(state.s) else CheckBody(state.s, camera, typing, { typing = it }, actions.onScan, names) { editing = true }
             }
         }
         val bottom = @Composable { content: @Composable () -> Unit ->
@@ -139,18 +143,13 @@ fun MorningCheckScreen(
                     when {
                         cur.sending != null -> PillButton("Saving", {}, Modifier.weight(1f), tonal = true)
                         cur.mark == McMark.Failed -> {
-                            OutlineButton("Edit", null, { editing = true }, Modifier.weight(1f))
                             OutlineButton("Next", null, actions.onNext, Modifier.weight(1f))
-                            PillButton("Try again", actions.onRetry, Modifier.weight(1f), tonal = true)
+                            PillButton("Try again", actions.onRetry, Modifier.weight(1f))
                         }
-                        cur.mark == McMark.Changed -> {
-                            OutlineButton("Edit", null, { editing = true }, Modifier.weight(1f))
-                            PillButton("Next", actions.onNext, Modifier.weight(1f))
-                        }
+                        cur.mark == McMark.Changed -> PillButton("Next", actions.onNext, Modifier.weight(1f))
                         else -> {
-                            OutlineButton("Skip", null, actions.onSkip, Modifier.weight(0.8f))
-                            OutlineButton("Edit", null, { editing = true }, Modifier.weight(0.8f))
-                            PillButton("Looks right", actions.onLooksRight, Modifier.weight(1.4f))
+                            OutlineButton("Skip", null, actions.onSkip, Modifier.weight(1f))
+                            PillButton("Looks right", actions.onLooksRight, Modifier.weight(1f))
                         }
                     }
                 }
@@ -163,14 +162,11 @@ fun MorningCheckScreen(
 }
 
 @Composable
-private fun Header(s: McSession?, onBack: () -> Unit, onCamera: (() -> Unit)?, scanning: Boolean) {
+private fun Header(s: McSession?, onBack: () -> Unit, online: Boolean?) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = LpSpacing.Gutter - 4.dp, end = LpSpacing.Gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         LpIconButton(LpIcons.Back, "Back", onBack, Modifier.padding(end = 4.dp))
         Text("Morning check", style = LpType.Screen, color = Lp.colors.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
-        if (onCamera != null) LpIconButton(if (scanning) LpIcons.Close else LpIcons.Camera, if (scanning) "Close camera" else "Scan work order", onCamera, Modifier.padding(end = 4.dp))
-        if (s != null && !s.complete) Box(Modifier.glass().padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Text("${(s.idx ?: 0) + 1} / ${s.total}", style = LpType.Chip, color = Lp.colors.fg, maxLines = 1)
-        }
+        if (s != null) ProgressChip("${Fmt.count(s.done)} / ${Fmt.count(s.total)}", online?.let { { PcBadge(it) } })
     }
 }
 
@@ -191,29 +187,32 @@ private fun ColumnScope.StartBody(state: McUi.Start, actions: McActions) {
 
 // ---------------------------------------------------------------- one work order
 @Composable
-private fun ColumnScope.CheckBody(s: McSession, camera: (@Composable ((String) -> Unit) -> Unit)?, onScan: (String) -> Unit, names: Boolean) {
+private fun ColumnScope.CheckBody(
+    s: McSession, camera: (@Composable ((String) -> Unit) -> Unit)?, typing: Boolean, onTyping: (Boolean) -> Unit, onScan: (String) -> Unit, names: Boolean,
+    onEdit: () -> Unit,
+) {
     val c = Lp.colors
     val cur = s.current ?: return
     val haptics = rememberHaptics()
     LaunchedEffect(cur.mark, cur.failed) { if (cur.mark == McMark.Changed) haptics.confirm() else if (cur.mark == McMark.Failed) haptics.reject() }
-    if (camera != null) Box(Modifier.fillMaxWidth().height(150.dp).clip(LpShapes.Card)) { camera(onScan) }
+    ScanInput(typing, onTyping, s.idx to s.note, onScan, "Scan work order", camera?.let { cam -> { cam(onScan) } })
     if (s.note == McNote.NotOpen) Message("Not an open work order", null)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ProgressBar(s.done.toFloat() / s.total.coerceAtLeast(1), c.acc, Modifier.weight(1f), growKey = "mc")
         if (s.count(McMark.Skipped) > 0) LpChip("${Fmt.count(s.count(McMark.Skipped))} skipped", tone = Tone.Warn)
     }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
-        OrderCard(s, cur, names)
+        OrderCard(s, cur, names, if (cur.sending == null) onEdit else null)
         val next = ((s.idx ?: 0) + 1 until s.items.size).map { s.items[it] }.filter { it.mark == McMark.Pending }.take(3)
         next.forEach { NextRow(it) }
     }
 }
 
 @Composable
-private fun OrderCard(s: McSession, it: McItem, names: Boolean) {
+private fun OrderCard(s: McSession, it: McItem, names: Boolean, onEdit: (() -> Unit)?) {
     val c = Lp.colors
     val r = it.row
-    LpCard {
+    LpCard(onClick = onEdit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(r.wo, style = LpType.Value, color = c.fg, modifier = Modifier.weight(1f))
             if (it.movedUp) LpChip("Moved up", tone = Tone.Info)

@@ -92,7 +92,11 @@ object Fmt {
     fun dayName(day: String): String = try { LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEE", Locale.US)) } catch (_: DateTimeException) { "" }
 
     /** "Name #id", or "#id" when the store has no name. */
-    fun storeLabel(id: Int, name: String?): String = if (name.isNullOrBlank()) "#$id" else "$name #$id"
+    /** "Sandbox #999999": a store's short name (a trailing "Store" dropped) and number, the same on every screen. */
+    fun storeLabel(id: Int, name: String?): String {
+        val n = name?.replace(Regex("\\s*\\bStore\\s*$", RegexOption.IGNORE_CASE), "")?.trim()
+        return if (n.isNullOrBlank()) "#$id" else "$n #$id"
+    }
 }
 
 fun splhState(value: Double?, target: List<Int>): TargetState? = when {

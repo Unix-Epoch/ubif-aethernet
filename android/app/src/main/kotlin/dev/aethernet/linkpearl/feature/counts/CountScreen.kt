@@ -58,7 +58,9 @@ import dev.aethernet.linkpearl.core.nav.LocalNavInset
 import dev.aethernet.linkpearl.feature.pullbacks.CameraSnap
 import dev.aethernet.linkpearl.feature.pullbacks.Message
 import dev.aethernet.linkpearl.feature.pullbacks.PcBadge
-import dev.aethernet.linkpearl.feature.pullbacks.ScanField
+import dev.aethernet.linkpearl.feature.pullbacks.ProgressChip
+import dev.aethernet.linkpearl.feature.pullbacks.ScanInput
+import dev.aethernet.linkpearl.feature.workorders.OutlineButton
 import dev.aethernet.linkpearl.feature.pullbacks.Snap
 import dev.aethernet.linkpearl.feature.pullbacks.SnapLook
 import dev.aethernet.linkpearl.feature.pullbacks.SnapPhoto
@@ -100,18 +102,12 @@ fun CountScreen(
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = LpSpacing.Gutter - 4.dp, end = LpSpacing.Gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             LpIconButton(LpIcons.Back, "Back", { if (land) actions.onLand(false) else actions.onBack() }, Modifier.padding(end = 4.dp))
             Text(if (land) "Lay of the Land" else "Count", style = LpType.Screen, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
-            if (state is CtUi.Scanning && !land) Row(
-                Modifier.glass().padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PcBadge(state.pc)
-                Text("${Fmt.count(state.land.scanned)} / ${Fmt.count(state.land.expected)}", style = LpType.Chip, color = c.fg, maxLines = 1)
-            }
+            if (state is CtUi.Scanning && !land) ProgressChip("${Fmt.count(state.land.scanned)} / ${Fmt.count(state.land.expected)}") { PcBadge(state.pc) }
         }
         Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
             when (state) {
-                is CtUi.None -> StateMessage(if (state.stopped) "Stopped on the PC" else "No count from the PC", Modifier.fillMaxWidth().padding(top = 40.dp))
-                is CtUi.Scanning -> if (land) LandBody(state.land, actions) else ScanBody(state, actions, camera, typing, snap, cameraSnap)
+                is CtUi.None -> StateMessage(if (state.stopped) "Stopped on the PC" else "No count from the PC", icon = LpIcons.Link, modifier = Modifier.fillMaxWidth().padding(top = 40.dp))
+                is CtUi.Scanning -> if (land) LandBody(state.land, actions) else ScanBody(state, actions, camera, typing, { typing = it }, snap, cameraSnap)
             }
         }
         if (state is CtUi.Scanning) Row(
@@ -120,12 +116,9 @@ fun CountScreen(
         ) {
             if (land) PillButton("Scan", { actions.onLand(false) }, Modifier.weight(1f))
             else if (snap != null) {
-                PillButton("Snap again", { snap = null; again = true }, Modifier.weight(1f), tonal = true)
+                OutlineButton("Snap again", null, { snap = null; again = true }, Modifier.weight(1f))
                 PillButton("Done", { snap = null }, Modifier.weight(1f))
-            } else {
-                if (camera != null) PillButton(if (typing) "Camera" else "Type", { typing = !typing }, Modifier.weight(1f), tonal = true)
-                PillButton("Lay of the Land", { actions.onLand(true) }, Modifier.weight(1f), tonal = true)
-            }
+            } else PillButton("Lay of the Land", { actions.onLand(true) }, Modifier.weight(1f))
         }
     }
 }
@@ -142,7 +135,7 @@ private fun Modifier.longPress(label: String, onLong: () -> Unit): Modifier {
 @Composable
 private fun ColumnScope.ScanBody(
     s: CtUi.Scanning, actions: CountActions, camera: (@Composable ((String) -> Unit, CameraSnap) -> Unit)?, typing: Boolean,
-    snap: Snap?, cameraSnap: CameraSnap,
+    onTyping: (Boolean) -> Unit, snap: Snap?, cameraSnap: CameraSnap,
 ) {
     val c = Lp.colors
     val haptics = rememberHaptics()
@@ -162,8 +155,7 @@ private fun ColumnScope.ScanBody(
         }
         SnapPhoto(snap, look, Modifier.fillMaxWidth().height(260.dp).clip(LpShapes.Card))
         SnapSummary(snap, look, good = "counted", other = "sending")
-    } else if (camera != null && !typing) Box(Modifier.fillMaxWidth().height(180.dp).clip(LpShapes.Card)) { camera({ actions.onCode(it) }, cameraSnap) }
-    if (snap == null && (typing || camera == null)) ScanField(s.scans.size, { actions.onCode(it) }, placeholder = "Scan serial")
+    } else ScanInput(typing, onTyping, s.scans.size, { actions.onCode(it) }, "Scan serial", camera?.let { cam -> { cam({ actions.onCode(it) }, cameraSnap) } })
     if (last?.state == CtScanState.Failed) Message(last.note ?: "Couldn't count", last.code, bad = true)
     if (snap == null) s.set?.let { SetCard(it, actions) }
     if (!s.pc && s.sending > 0) Message("PC offline · ${Fmt.count(s.sending)} waiting", null, bad = true)

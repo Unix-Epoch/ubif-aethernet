@@ -97,10 +97,10 @@ fun HomeScreen(
             }
             when (state.view) {
                 HomeView.Loading -> { Skeleton(Modifier.padding(top = 2.dp), width = 120.dp); SkeletonCard(); SkeletonCard(chart = true); SkeletonCard() }
-                HomeView.Error -> StateMessage("Couldn't load", actionLabel = "Retry", onAction = onRefresh)
+                HomeView.Error -> StateMessage("Couldn't load", icon = LpIcons.Warning, warn = true, actionLabel = "Retry", onAction = onRefresh)
                 HomeView.Ok -> {
                     status()
-                    if (state.data?.empty == true) StateMessage("No stores")
+                    if (state.data?.empty == true) StateMessage("No stores", icon = LpIcons.Store)
                     else if (d != null) {
                         SalesCard(d, false, Modifier.enter(0), onOpenTrends); SplhCard(d, false, Modifier.enter(1)); RfpCard(d, Modifier.enter(2))
                         LanesCard(d, false, Modifier.enter(3)); CleaningCard(d, false, Modifier.enter(4))
@@ -117,8 +117,8 @@ fun HomeScreen(
                     Row(Modifier.heightIn(min = LpSpacing.Touch)) { switcher() }
                     when (state.view) {
                         HomeView.Loading -> { SkeletonCard(); SkeletonCard(chart = true); SkeletonCard() }
-                        HomeView.Error -> StateMessage("Couldn't load", actionLabel = "Retry", onAction = onRefresh)
-                        HomeView.Ok -> if (state.data?.empty == true) StateMessage("No stores") else if (d != null) { SalesCard(d, true, Modifier.enter(0), onOpenTrends); SplhCard(d, true, Modifier.enter(1)); RfpCard(d, Modifier.enter(2)) }
+                        HomeView.Error -> StateMessage("Couldn't load", icon = LpIcons.Warning, warn = true, actionLabel = "Retry", onAction = onRefresh)
+                        HomeView.Ok -> if (state.data?.empty == true) StateMessage("No stores", icon = LpIcons.Store) else if (d != null) { SalesCard(d, true, Modifier.enter(0), onOpenTrends); SplhCard(d, true, Modifier.enter(1)); RfpCard(d, Modifier.enter(2)) }
                     }
                 }
             },

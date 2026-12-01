@@ -50,6 +50,8 @@ import dev.aethernet.linkpearl.feature.workorders.TimelineRows
 import dev.aethernet.linkpearl.feature.workorders.WoFmt
 import dev.aethernet.linkpearl.feature.workorders.canRetry
 import dev.aethernet.linkpearl.feature.workorders.problemText
+import dev.aethernet.linkpearl.feature.workorders.problemIcon
+import dev.aethernet.linkpearl.feature.workorders.Problem
 
 /** What a Retrace detail can ask for. */
 data class RetraceDetailActions(
@@ -100,7 +102,7 @@ fun RetraceItemScreen(
         val d = ui.data
         when {
             ui.view == LoadView.Loading && d == null -> Skeletons()
-            d == null -> StateMessage(problemText(ui.problem), actionLabel = if (canRetry(ui.problem)) "Retry" else null, onAction = actions.onRetry)
+            d == null -> StateMessage(problemText(ui.problem), icon = problemIcon(ui.problem), warn = ui.problem != Problem.Offline, actionLabel = if (canRetry(ui.problem)) "Retry" else null, onAction = actions.onRetry)
             else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = LpSpacing.Gutter).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
                 LpCard {
                     Text(d.info?.name ?: Fmt.DASH, style = LpType.Title.copy(fontWeight = FontWeight.Bold), color = c.fg)
@@ -182,7 +184,7 @@ fun RetraceLabelScreen(
         val d = ui.data
         when {
             ui.view == LoadView.Loading && d == null -> Skeletons()
-            d == null -> StateMessage(problemText(ui.problem), actionLabel = if (canRetry(ui.problem)) "Retry" else null, onAction = actions.onRetry)
+            d == null -> StateMessage(problemText(ui.problem), icon = problemIcon(ui.problem), warn = ui.problem != Problem.Offline, actionLabel = if (canRetry(ui.problem)) "Retry" else null, onAction = actions.onRetry)
             else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = LpSpacing.Gutter).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
                 val row = d.row
                 if (row != null) LpCard {

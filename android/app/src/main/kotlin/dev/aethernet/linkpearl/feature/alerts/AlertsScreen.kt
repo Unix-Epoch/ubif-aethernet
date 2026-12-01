@@ -150,8 +150,9 @@ fun AlertsListPane(
     val c = Lp.colors
     var chooser by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = LpSpacing.Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Alerts", style = LpType.Screen, color = c.fg, modifier = Modifier.weight(1f).padding(vertical = 8.dp).semantics { heading() })
+        // The same top bar as Retrace and Work orders: 8dp down, 56dp high.
+        Row(Modifier.fillMaxWidth().padding(start = LpSpacing.Gutter, end = 4.dp, top = 8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Alerts", style = LpType.Screen, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
             LpIconButton(LpIcons.Sliders, "Alert settings", actions.onOpenSettings)
         }
         Column(Modifier.padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -184,9 +185,9 @@ fun AlertsListPane(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                ui.status == FeedStatus.SignedOut -> StateMessage("Signed out")
-                !ui.loaded && (ui.status == FeedStatus.Error || ui.status == FeedStatus.NotConfigured) -> StateMessage("Couldn't load", actionLabel = "Retry", onAction = actions.onRefresh)
-                !ui.loaded && ui.status == FeedStatus.Offline -> StateMessage("Offline", actionLabel = "Retry", onAction = actions.onRefresh)
+                ui.status == FeedStatus.SignedOut -> StateMessage("Signed out", icon = LpIcons.Lock)
+                !ui.loaded && (ui.status == FeedStatus.Error || ui.status == FeedStatus.NotConfigured) -> StateMessage("Couldn't load", icon = LpIcons.Warning, warn = true, actionLabel = "Retry", onAction = actions.onRefresh)
+                !ui.loaded && ui.status == FeedStatus.Offline -> StateMessage("Offline", icon = LpIcons.WifiOff, actionLabel = "Retry", onAction = actions.onRefresh)
                 !ui.loaded -> Column(Modifier.padding(horizontal = LpSpacing.Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     repeat(5) { Skeleton(Modifier.fillMaxWidth(), height = 72.dp, shape = LpShapes.Row) }
                 }
@@ -195,7 +196,7 @@ fun AlertsListPane(
                     Text("No alerts yet", style = LpType.Title, color = c.fg)
                     PillButton("Alert settings", actions.onOpenSettings, tonal = true)
                 }
-                ui.visible.isEmpty() -> StateMessage("No unread alerts")
+                ui.visible.isEmpty() -> StateMessage("No unread alerts", icon = LpIcons.Bell)
                 else -> FeedList(ui, names, selectedId, actions, onTap)
             }
         }
