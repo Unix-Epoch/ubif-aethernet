@@ -147,6 +147,16 @@ class PullbackViewModel(
     private fun session(): PbSession? = when (val u = _state.value) { is PbUi.Scanning -> u.s; is PbUi.Done -> u.s; else -> null }
 
     fun scan(v: String) { val s = (_state.value as? PbUi.Scanning)?.s ?: return; tell(s, s.scan(v), override = false) }
+    /** Snap: every listed serial in the photo is marked; on a linked run each goes to the browser. */
+    fun snap(codes: List<String>) {
+        val s = (_state.value as? PbUi.Scanning)?.s ?: return
+        val after = s.scanMany(codes)
+        val run = s.link
+        if (run == null || link == null) return set(after)
+        val new = after.history.drop(s.history.size)
+        new.forEach { i -> link.scan(run, i, after.items[i].scanned, false) }
+        set(new.fold(after) { x, i -> x.sent(i) })
+    }
     fun acceptAnyway() { val s = (_state.value as? PbUi.Scanning)?.s ?: return; tell(s, s.acceptAnyway(), override = true) }
     fun skip() {
         val s = (_state.value as? PbUi.Scanning)?.s ?: return

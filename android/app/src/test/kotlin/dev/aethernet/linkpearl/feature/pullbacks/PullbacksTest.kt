@@ -128,6 +128,20 @@ class PullbacksTest {
         assertEquals(PbMsg.Empty, s.scan("  ").msg)
     }
 
+    @Test fun snapMarksEveryListedSerialInAnyOrder() {
+        val list = PbList(listOf("Store", "SKU", "Description", "Serial"), listOf(
+            PbItem("S #1", 1.0, "A", "A-1"), PbItem("S #1", 2.0, "B", "B-2"), PbItem("S #1", 3.0, "C", "C-3"), PbItem("S #1", 4.0, "D", "D-4")))
+        var s = PbSession("f.xlsx", "S #1", list)
+        s = s.scanMany(listOf("c-3", "ZZ-9", "B-2"))  // not the current one; a code not on the list is left alone
+        assertEquals(listOf(PbStatus.Pending, PbStatus.Matched, PbStatus.Matched, PbStatus.Pending), s.items.map { it.status })
+        assertEquals(0, s.idx); assertEquals(listOf(2, 1), s.history)
+        s = s.scanMany(listOf("A-1", "C-3"))           // the current one moves on; an item already done stays as it was
+        assertEquals(3, s.idx); assertEquals(listOf(2, 1, 0), s.history); assertEquals("c-3", s.items[2].scanned)
+        assertEquals(s, s.scanMany(listOf("ZZ-9")))
+        s = s.undo()
+        assertEquals(0, s.idx); assertEquals(PbStatus.Pending, s.items[0].status)
+    }
+
     @Test fun viewModelPicksThePhonesStoreAndSaves() {
         val store = MemoryPbStore()
         val vm = PullbackViewModel(store, myStores = listOf(901), io = Dispatchers.Main)

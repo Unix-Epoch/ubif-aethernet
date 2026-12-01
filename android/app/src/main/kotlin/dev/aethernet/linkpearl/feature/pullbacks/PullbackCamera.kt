@@ -9,13 +9,27 @@ import android.os.VibrationEffect
 import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.util.Size
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.mlkit.vision.MlKitAnalyzer
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import java.util.concurrent.Executors
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,12 +83,23 @@ val SERIAL_FORMATS = listOf(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Bar
 val QR_FORMATS = listOf(Barcode.FORMAT_QR_CODE)
 
 /**
+ * Frames ML Kit reads: about 1600x1200 (4:3, like the preview). CameraX's own default is 640x480, too coarse for long, dense serial
+ * labels (a 17-character Code 128 like 721265-0000001600 doesn't decode at 480 px across, and does from about 600 px across the label).
+ */
+private val ANALYSIS_RESOLUTION = ResolutionSelector.Builder()
+    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+    .setResolutionStrategy(ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+    .build()
+
+/**
  * The camera viewfinder every scanner uses (Scan, Pullbacks, Linkshell): CameraX preview + ML Kit's bundled barcode model, reading
  * [formats] only. How it feels comes from Settings > Scanner ([ScannerPrefs], Labels or QR by [formats]) unless [tuning] is given:
  * the scanning area (only codes whose centre is inside it count), zoom, light, how many frames in a row must agree ([ScanGate]) and
  * how soon the same code may count again, and a vibration or beep per scan. Of the codes in the area, the one that matches
  * [expected] wins, else the first. With [onArea] (calibration) the area has corner handles and can be dragged.
  * Asks for the camera permission the first time; without it, a line and a retry.
+ * With [onSnap], a shutter button takes a full photo and reads every code of [formats] in it at once ([Snap]); [snapNow] takes one
+ * as soon as the camera is open (Snap again).
  */
 @Composable
 fun PullbackCamera(
@@ -83,6 +108,8 @@ fun PullbackCamera(
     formats: List<Int> = SERIAL_FORMATS,
     tuning: ScanTuning? = null,
     onArea: ((ScanArea) -> Unit)? = null,
+    onSnap: ((Snap) -> Unit)? = null,
+    snapNow: Boolean = false,
 ) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
@@ -107,8 +134,9 @@ fun PullbackCamera(
     val emit by rememberUpdatedState(onCode)
     val controller = remember {
         LifecycleCameraController(context).apply {
-            setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+            setEnabledUseCases(if (onSnap != null) CameraController.IMAGE_ANALYSIS or CameraController.IMAGE_CAPTURE else CameraController.IMAGE_ANALYSIS)
             imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+            imageAnalysisResolutionSelector = ANALYSIS_RESOLUTION
         }
     }
     val scanner = remember {
@@ -148,12 +176,42 @@ fun PullbackCamera(
         runCatching { controller.setZoomRatio(t.zoom.coerceAtMost(max)) }
         runCatching { controller.enableTorch(t.light) }
     }
+    // Snap: the photo is turned upright and read off the main thread.
+    val snapped by rememberUpdatedState(onSnap)
+    var busy by remember { mutableStateOf(false) }
+    val worker = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(worker) { onDispose { worker.shutdown() } }
+    fun snap() {
+        if (busy || snapped == null) return
+        busy = true
+        val main = ContextCompat.getMainExecutor(context)
+        fun done(s: Snap) = main.execute { busy = false; feedback.play(tune.vibrate, tune.sound); snapped?.invoke(s) }
+        controller.takePicture(worker, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: ImageProxy) {
+                val s = runCatching {
+                    val raw = image.toBitmap()
+                    val rotation = image.imageInfo.rotationDegrees
+                    image.close()
+                    Snap.of(raw, rotation) { Tasks.await(scanner.process(InputImage.fromBitmap(it, 0))) }
+                }.getOrElse { image.close(); Snap(null, emptyList()) }
+                done(s)
+            }
+            override fun onError(exception: ImageCaptureException) = done(Snap(null, emptyList()))
+        })
+    }
+    LaunchedEffect(snapNow) {
+        if (!snapNow) return@LaunchedEffect
+        repeat(30) { if (controller.cameraInfo == null) delay(100) }
+        delay(400) // focus first
+        snap()
+    }
     var lit by remember { mutableStateOf(false) }
     LaunchedEffect(hitAt) { if (hitAt > 0) { lit = true; delay(700); lit = false } }
 
     Box(Modifier.fillMaxSize().onSizeChanged { box = it }) {
         AndroidView({ ctx -> PreviewView(ctx).apply { this.controller = controller; scaleType = PreviewView.ScaleType.FILL_CENTER } }, Modifier.fillMaxSize())
         ScanFrame(t.area, box, if (lit) Lp.colors.good else Lp.colors.fg, onArea)
+        if (onSnap != null) Shutter(busy, ::snap, Modifier.align(Alignment.BottomEnd).padding(12.dp))
     }
 }
 
@@ -194,6 +252,18 @@ private fun ScanFrame(area: ScanArea, box: IntSize, color: Color, onArea: ((Scan
             }
         }
     }
+}
+
+/** Snap's shutter: a round button, dimmed while a photo is being read. */
+@Composable
+private fun Shutter(busy: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val c = Lp.colors
+    Box(
+        modifier.size(52.dp).alpha(if (busy) 0.5f else 1f).background(c.fg, CircleShape)
+            .clickable(enabled = !busy, role = Role.Button, onClickLabel = "Snap", onClick = onClick)
+            .semantics { contentDescription = "Snap" },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(40.dp).border(2.5.dp, c.page, CircleShape)) }
 }
 
 @Composable

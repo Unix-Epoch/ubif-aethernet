@@ -87,6 +87,7 @@ data class PullbackActions(
     val onChangeFile: () -> Unit = {},
     val onStart: () -> Unit = {},
     val onScan: (String) -> Unit = {},
+    val onSnap: (List<String>) -> Unit = {},
     val onAccept: () -> Unit = {},
     val onSkip: () -> Unit = {},
     val onUndo: () -> Unit = {},
@@ -104,14 +105,19 @@ fun PullbackScreen(
     state: PbUi,
     actions: PullbackActions = PullbackActions(),
     modifier: Modifier = Modifier,
-    camera: (@Composable (expected: String, onCode: (String) -> Unit) -> Unit)? = null,
+    camera: (@Composable (expected: String, onCode: (String) -> Unit, snap: CameraSnap) -> Unit)? = null,
 ) {
     val navInset = LocalNavInset.current
+    // Snap: the last photo, shown in place of the camera until Done; [again] takes the next one as soon as the camera is back.
+    var snap by remember { mutableStateOf<Snap?>(null) }
+    var again by remember { mutableStateOf(false) }
+    if (state !is PbUi.Scanning && snap != null) snap = null
+    val cameraSnap = CameraSnap({ s -> again = false; snap = s; actions.onSnap(s.values) }, again)
     Column(modifier.fillMaxSize()) {
         Header(state, actions.onBack)
         if (state is PbUi.Scanning) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
-                ScanBody(state.s, actions, camera, state.pc)
+                ScanBody(state.s, actions, camera, state.pc, snap, cameraSnap)
             }
         } else Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = LpSpacing.Gutter).padding(bottom = LpSpacing.M),
@@ -137,7 +143,10 @@ fun PullbackScreen(
             }
             is PbUi.Scanning -> bottom {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.s.msg == PbMsg.Mismatch) {
+                    if (snap != null) {
+                        PillButton("Snap again", { snap = null; again = true }, Modifier.weight(1f), tonal = true)
+                        PillButton("Done", { snap = null }, Modifier.weight(1f))
+                    } else if (state.s.msg == PbMsg.Mismatch) {
                         OutlineButton("Skip", null, actions.onSkip, Modifier.weight(1f))
                         PillButton("Accept anyway", actions.onAccept, Modifier.weight(1f), tonal = true)
                     } else {
@@ -249,7 +258,10 @@ internal const val SCAN_REST_MS = 250L
  * pulling down shows the ones already scanned. After each scan the list scrolls smoothly to the new current item.
  */
 @Composable
-private fun ColumnScope.ScanBody(s: PbSession, actions: PullbackActions, camera: (@Composable (String, (String) -> Unit) -> Unit)?, pc: Boolean? = null) {
+private fun ColumnScope.ScanBody(
+    s: PbSession, actions: PullbackActions, camera: (@Composable (String, (String) -> Unit, CameraSnap) -> Unit)?, pc: Boolean?,
+    snap: Snap?, cameraSnap: CameraSnap,
+) {
     val c = Lp.colors
     val cur = s.current ?: return
     val i = s.idx ?: return
@@ -262,12 +274,18 @@ private fun ColumnScope.ScanBody(s: PbSession, actions: PullbackActions, camera:
             s.lastOk -> { haptics.confirm(); restUntil = System.currentTimeMillis() + SCAN_REST_MS }
         }
     }
-    if (camera != null && !typing) {
+    if (snap != null) {
+        // A listed serial is marked (green); a code not on the list is dashed.
+        val done = remember(s.items) { s.items.filter { it.done }.map { Pullbacks.norm(it.serial) }.toSet() }
+        val look = { code: String -> if (Pullbacks.norm(code) in done) SnapLook.Good else SnapLook.Other }
+        SnapPhoto(snap, look, Modifier.fillMaxWidth().height(260.dp).clip(LpShapes.Card))
+        SnapSummary(snap, look)
+    } else if (camera != null && !typing) {
         Box(Modifier.fillMaxWidth().height(180.dp).clip(LpShapes.Card)) {
-            camera(cur.serial) { code -> if (System.currentTimeMillis() >= restUntil) actions.onScan(code) }
+            camera(cur.serial, { code -> if (System.currentTimeMillis() >= restUntil) actions.onScan(code) }, cameraSnap)
         }
     }
-    if (typing || camera == null) ScanField(s.history.size to s.msg, actions.onScan)
+    if (snap == null && (typing || camera == null)) ScanField(s.history.size to s.msg, actions.onScan)
     when (s.msg) {
         PbMsg.Mismatch -> Message("Mismatch", s.last, bad = true)
         PbMsg.Empty -> Message("Empty scan", null)

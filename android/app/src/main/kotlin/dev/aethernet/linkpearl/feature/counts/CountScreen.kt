@@ -55,14 +55,20 @@ import dev.aethernet.linkpearl.core.design.Tone
 import dev.aethernet.linkpearl.core.design.glass
 import dev.aethernet.linkpearl.core.design.rememberHaptics
 import dev.aethernet.linkpearl.core.nav.LocalNavInset
+import dev.aethernet.linkpearl.feature.pullbacks.CameraSnap
 import dev.aethernet.linkpearl.feature.pullbacks.Message
 import dev.aethernet.linkpearl.feature.pullbacks.PcBadge
 import dev.aethernet.linkpearl.feature.pullbacks.ScanField
+import dev.aethernet.linkpearl.feature.pullbacks.Snap
+import dev.aethernet.linkpearl.feature.pullbacks.SnapLook
+import dev.aethernet.linkpearl.feature.pullbacks.SnapPhoto
+import dev.aethernet.linkpearl.feature.pullbacks.SnapSummary
 
 /** [onItem] / [onSerial]: a long press, to look it up in Retrace (serial: its item, when known, and the serial). */
 data class CountActions(
     val onBack: () -> Unit = {},
     val onCode: (String) -> Unit = {},
+    val onSnap: (List<String>) -> Unit = {},
     val onLand: (Boolean) -> Unit = {},
     val onItem: (String) -> Unit = {},
     val onSerial: (String?, String) -> Unit = { _, _ -> },
@@ -78,10 +84,15 @@ fun CountScreen(
     state: CtUi,
     actions: CountActions = CountActions(),
     modifier: Modifier = Modifier,
-    camera: (@Composable (onCode: (String) -> Unit) -> Unit)? = null,
+    camera: (@Composable (onCode: (String) -> Unit, snap: CameraSnap) -> Unit)? = null,
 ) {
     val c = Lp.colors
     val navInset = LocalNavInset.current
+    // Snap: the last photo, shown in place of the camera until Done; [again] takes the next one as soon as the camera is back.
+    var snap by remember { mutableStateOf<Snap?>(null) }
+    var again by remember { mutableStateOf(false) }
+    if (state !is CtUi.Scanning && snap != null) snap = null
+    val cameraSnap = CameraSnap({ s -> again = false; snap = s; actions.onSnap(s.values) }, again)
     var typing by remember { mutableStateOf(camera == null) }
     val land = (state as? CtUi.Scanning)?.showLand == true
     BackHandler(enabled = land) { actions.onLand(false) }
@@ -100,7 +111,7 @@ fun CountScreen(
         Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
             when (state) {
                 is CtUi.None -> StateMessage(if (state.stopped) "Stopped on the PC" else "No count from the PC", Modifier.fillMaxWidth().padding(top = 40.dp))
-                is CtUi.Scanning -> if (land) LandBody(state.land, actions) else ScanBody(state, actions, camera, typing)
+                is CtUi.Scanning -> if (land) LandBody(state.land, actions) else ScanBody(state, actions, camera, typing, snap, cameraSnap)
             }
         }
         if (state is CtUi.Scanning) Row(
@@ -108,7 +119,10 @@ fun CountScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (land) PillButton("Scan", { actions.onLand(false) }, Modifier.weight(1f))
-            else {
+            else if (snap != null) {
+                PillButton("Snap again", { snap = null; again = true }, Modifier.weight(1f), tonal = true)
+                PillButton("Done", { snap = null }, Modifier.weight(1f))
+            } else {
                 if (camera != null) PillButton(if (typing) "Camera" else "Type", { typing = !typing }, Modifier.weight(1f), tonal = true)
                 PillButton("Lay of the Land", { actions.onLand(true) }, Modifier.weight(1f), tonal = true)
             }
@@ -126,17 +140,32 @@ private fun Modifier.longPress(label: String, onLong: () -> Unit): Modifier {
 }
 
 @Composable
-private fun ColumnScope.ScanBody(s: CtUi.Scanning, actions: CountActions, camera: (@Composable ((String) -> Unit) -> Unit)?, typing: Boolean) {
+private fun ColumnScope.ScanBody(
+    s: CtUi.Scanning, actions: CountActions, camera: (@Composable ((String) -> Unit, CameraSnap) -> Unit)?, typing: Boolean,
+    snap: Snap?, cameraSnap: CameraSnap,
+) {
     val c = Lp.colors
     val haptics = rememberHaptics()
     val last = s.scans.firstOrNull()
     LaunchedEffect(last?.code, last?.state) {
         when (last?.state) { CtScanState.Counted -> haptics.confirm(); CtScanState.Unexpected, CtScanState.Failed -> haptics.reject(); else -> {} }
     }
-    if (camera != null && !typing) Box(Modifier.fillMaxWidth().height(180.dp).clip(LpShapes.Card)) { camera { actions.onCode(it) } }
-    if (typing || camera == null) ScanField(s.scans.size, { actions.onCode(it) }, placeholder = "Scan serial")
+    if (snap != null) {
+        // Counted (or already counted) green, unexpected or failed red, still on its way dashed.
+        val look = { code: String ->
+            when (s.scans.firstOrNull { it.code.equals(code, true) }?.state) {
+                CtScanState.Counted -> SnapLook.Good
+                CtScanState.Unexpected, CtScanState.Failed -> SnapLook.Bad
+                CtScanState.Sending -> SnapLook.Other
+                null -> s.land.find(code)?.let { (item, k) -> if (item.counted.getOrElse(k) { false }) SnapLook.Good else null } ?: SnapLook.Other
+            }
+        }
+        SnapPhoto(snap, look, Modifier.fillMaxWidth().height(260.dp).clip(LpShapes.Card))
+        SnapSummary(snap, look, good = "counted", other = "sending")
+    } else if (camera != null && !typing) Box(Modifier.fillMaxWidth().height(180.dp).clip(LpShapes.Card)) { camera({ actions.onCode(it) }, cameraSnap) }
+    if (snap == null && (typing || camera == null)) ScanField(s.scans.size, { actions.onCode(it) }, placeholder = "Scan serial")
     if (last?.state == CtScanState.Failed) Message(last.note ?: "Couldn't count", last.code, bad = true)
-    s.set?.let { SetCard(it, actions) }
+    if (snap == null) s.set?.let { SetCard(it, actions) }
     if (!s.pc && s.sending > 0) Message("PC offline · ${Fmt.count(s.sending)} waiting", null, bad = true)
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(s.scans, key = { "s" + it.code }) { scan ->
