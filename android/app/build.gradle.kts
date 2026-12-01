@@ -147,6 +147,8 @@ dependencies {
     implementation(libs.camerax.view)
     implementation(libs.camerax.mlkit.vision)
     implementation(libs.mlkit.barcode.scanning)
+    // Long, dense serial labels that ML Kit misses (native, arm64/armv7)
+    implementation(libs.zxing.cpp)
     // Push: Firebase Cloud Messaging (Linkshell wakes; feature/push)
     implementation(libs.firebase.messaging)
 

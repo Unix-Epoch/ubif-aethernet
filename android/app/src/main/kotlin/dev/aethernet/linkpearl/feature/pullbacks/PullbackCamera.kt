@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -160,25 +161,43 @@ fun PullbackCamera(
     }
     val feedback = remember { ScanFeedback(context) }
     val gate = remember { ScanGate({ tune }) }
+    // Serial labels: zxing-cpp reads the area's band first (it reads long, dense labels ML Kit misses); ML Kit reads the rest.
+    val serial = remember { if (kind == ScanKind.Labels) SerialReader(formats) else null }
     // The viewfinder's size in pixels (the analyzer's boxes are view-referenced, so they share these coordinates).
     var box by remember { mutableStateOf(IntSize.Zero) }
     val boxNow by rememberUpdatedState(box)
+    val viewSize = remember { AtomicReference(IntSize.Zero) }
     var hitAt by remember { mutableLongStateOf(0L) }
+    val worker = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(worker) { onDispose { worker.shutdown() } }
     DisposableEffect(controller, owner) {
-        val executor = ContextCompat.getMainExecutor(context)
-        controller.setImageAnalysisAnalyzer(executor, MlKitAnalyzer(listOf(scanner), CameraController.COORDINATE_SYSTEM_VIEW_REFERENCED, executor) { result ->
-            val size = boxNow
-            if (size.width == 0 || size.height == 0) return@MlKitAnalyzer
-            val area = tune.area
-            val codes = result.getValue(scanner).orEmpty()
-                .filter { b -> b.boundingBox?.let { r -> area.contains(r.exactCenterX() / size.width, r.exactCenterY() / size.height) } == true }
-                .mapNotNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) }
+        val main = ContextCompat.getMainExecutor(context)
+        // The codes of one frame, inside the area: the expected one first, then the gate decides.
+        fun found(codes: List<String>) {
             val ordered = codes.firstOrNull { Pullbacks.norm(it) == want }?.let { listOf(it) + (codes - it) } ?: codes
-            val v = gate.onFrame(ordered) ?: return@MlKitAnalyzer
+            val v = gate.onFrame(ordered) ?: return
             hitAt = System.currentTimeMillis()
             feedback.play(tune.vibrate, tune.sound)
             emit(v)
-        })
+        }
+        val ml = MlKitAnalyzer(listOf(scanner), CameraController.COORDINATE_SYSTEM_VIEW_REFERENCED, main) { result ->
+            val size = boxNow
+            if (size.width == 0 || size.height == 0) return@MlKitAnalyzer
+            val area = tune.area
+            found(result.getValue(scanner).orEmpty()
+                .filter { b -> b.boundingBox?.let { r -> area.contains(r.exactCenterX() / size.width, r.exactCenterY() / size.height) } == true }
+                .mapNotNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) })
+        }
+        val analyzer = if (serial == null) ml else object : ImageAnalysis.Analyzer {
+            override fun analyze(image: ImageProxy) {
+                val codes = runCatching { serial.band(image, viewSize.get(), tune.area) }.getOrDefault(emptyList())
+                if (codes.isEmpty()) ml.analyze(image) else { image.close(); main.execute { found(codes) } }
+            }
+            override fun getDefaultTargetResolution() = ml.defaultTargetResolution
+            override fun getTargetCoordinateSystem() = ml.targetCoordinateSystem
+            override fun updateTransform(matrix: android.graphics.Matrix?) = ml.updateTransform(matrix)
+        }
+        controller.setImageAnalysisAnalyzer(worker, analyzer)
         controller.bindToLifecycle(owner)
         onDispose { controller.unbind(); controller.clearImageAnalysisAnalyzer() }
     }
@@ -193,8 +212,6 @@ fun PullbackCamera(
     // Snap: the photo is turned upright and read off the main thread.
     val snapped by rememberUpdatedState(onSnap)
     var busy by remember { mutableStateOf(false) }
-    val worker = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(worker) { onDispose { worker.shutdown() } }
     fun snap() {
         if (busy || snapped == null) return
         busy = true
@@ -206,7 +223,11 @@ fun PullbackCamera(
                     val raw = image.toBitmap()
                     val rotation = image.imageInfo.rotationDegrees
                     image.close()
-                    Snap.of(raw, rotation) { Tasks.await(scanner.process(InputImage.fromBitmap(it, 0))) }
+                    Snap.of(
+                        raw, rotation,
+                        { bmp -> Tasks.await(scanner.process(InputImage.fromBitmap(bmp, 0))).mapNotNull { b -> b.rawValue?.trim()?.takeIf(String::isNotEmpty)?.let { v -> b.boundingBox?.let { v to it } } } },
+                        { bmp -> serial?.photo(bmp).orEmpty() },
+                    )
                 }.getOrElse { image.close(); Snap(null, emptyList()) }
                 done(s)
             }
@@ -222,7 +243,7 @@ fun PullbackCamera(
     var lit by remember { mutableStateOf(false) }
     LaunchedEffect(hitAt) { if (hitAt > 0) { lit = true; delay(700); lit = false } }
 
-    Box(Modifier.fillMaxSize().onSizeChanged { box = it }) {
+    Box(Modifier.fillMaxSize().onSizeChanged { box = it; viewSize.set(it) }) {
         AndroidView({ ctx -> PreviewView(ctx).apply { this.controller = controller; scaleType = PreviewView.ScaleType.FILL_CENTER } }, Modifier.fillMaxSize())
         ScanFrame(t.area, box, if (lit) Lp.colors.good else Lp.colors.fg, onArea)
         if (onSnap != null) Shutter(busy, ::snap, Modifier.align(Alignment.BottomEnd).padding(12.dp))
