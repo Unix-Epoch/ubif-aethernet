@@ -36,6 +36,15 @@
     phone → PC  buybacks.scan    { run, label }
                 buybacks.join    { run }   the list again
 */
+/*
+  Import pullbacks: on a buyback order's "Add buyback parts" popout, adds the parts of a Pullbacks run (Elusive Jump,
+  src/66-pullbacks.js; dev-only, so the button shows only where AE.pullbacks exists). The source is the last completed run
+  (AE.pullbacks.lastRun) or a results .xlsx the user picks; either way the parts are the ones marked in Portal
+  (AE.pullbacks.importable). Each part is added and marked scanned with the two calls a scan makes (AE.buybacks.addAndScan),
+  only when it is a row of the Buybacks tab or then the Damaged tab (Portal makes no call for a part it won't take); the list is
+  refreshed after each tab. A part already among the order's lines is left alone; one in neither tab is listed as Not eligible,
+  and one Portal refused shows Portal's message.
+*/
 AE.buybacks = {
   isLabel: (v) => /^B-\S+$/i.test(String(v || '').trim()),
   // call(method, path, body) → { status, json }. → { state: 'added' | 'failed', message? }
@@ -111,6 +120,21 @@ AE.shard({
       #${TOOLBAR_ID} .chip { height:24px; padding:0 10px; border-radius:12px; font-size:12px; font-weight:700; display:inline-flex; align-items:center;
         background:var(--aui-status-success-soft,#c5ffc8); color:var(--aui-status-success,#136d31); }
       #${TOOLBAR_ID} .status b { color:var(--aui-on-surface,#1a1c1e); }
+      #${TOOLBAR_ID} .chip.pb { background:var(--aui-primary-soft,#faecff); color:var(--aui-primary,#8223d2); }
+      #${TOOLBAR_ID} .chip.bad { background:var(--aui-status-error-soft,#ffdad7); color:var(--aui-status-error,#b91a24); }
+      #${TOOLBAR_ID} .imp { position:relative; display:inline-flex; }
+      #${TOOLBAR_ID} .menu { position:absolute; top:calc(100% + 6px); left:0; z-index:10; min-width:280px; padding:6px; border-radius:10px;
+        background:var(--aui-surface,#fff); border:1px solid var(--aui-outline-variant,#eeedf1); box-shadow:0 8px 24px rgba(12,14,17,.15); }
+      #${TOOLBAR_ID} .menu button { display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px; border:0; border-radius:8px; background:none;
+        font:600 13px inherit; color:var(--aui-on-surface,#1a1c1e); text-align:left; cursor:pointer; }
+      #${TOOLBAR_ID} .menu button:hover { background:var(--aui-primary-soft,#faecff); }
+      #${TOOLBAR_ID} .menu button .count { margin-left:auto; color:var(--aui-primary,#8223d2); }
+      #${TOOLBAR_ID} .menu hr { border:0; border-top:1px solid var(--aui-outline-variant,#eeedf1); margin:4px 0; }
+      #${TOOLBAR_ID} .fill { flex:1; }
+      #${TOOLBAR_ID} .report { flex-basis:100%; width:100%; border-collapse:collapse; font-size:13px; }
+      #${TOOLBAR_ID} .report th { text-align:left; font-weight:600; color:var(--aui-on-surface-soft,#5d5e61); padding:8px 6px; border-bottom:1px solid var(--aui-outline-variant,#eeedf1); }
+      #${TOOLBAR_ID} .report td { padding:8px 6px; color:var(--aui-status-error,#b91a24); font-weight:600; border-bottom:1px solid var(--aui-outline-variant,#f4f3f6); }
+      #${TOOLBAR_ID} .report td:last-child { text-align:right; }
     `));
 
     const state = { running: false, cancel: false, status: '' };
@@ -156,6 +180,7 @@ AE.shard({
       const tabs = tabButtons(modal, /^buybacks\s*\(\d+\)$/i);
       return tabs.length > 0 && tabs.some((b) => b.getAttribute('aria-selected') === 'true');
     }
+    const damagedTabActive = (modal) => mode() === 'buyback' && tabButtons(modal, /^damaged\s*\(\d+\)$/i).some((b) => b.getAttribute('aria-selected') === 'true');
     function getTable(modal) {
       if (!modal) return null;
       const m = mode();
@@ -207,11 +232,21 @@ AE.shard({
       const mk = (key) => h('button', { type: 'button', class: 'sg sg-btn ' + GROUPS[key].variant, 'data-group': key, onclick: () => addAll(key) });
       const bar = h('div', { id: TOOLBAR_ID, class: 'sg', 'data-mode': mode() });
       bar._groups = groupsFor(mode()).map(mk);
-      bar._stop = h('button', { type: 'button', class: 'sg sg-btn sg-danger', onclick: () => { if (phone.run) return phoneEnd(); state.cancel = true; setStatus('Stopping…'); } }, '■ Stop');
+      bar._stop = h('button', { type: 'button', class: 'sg sg-btn sg-danger', onclick: () => { if (phone.run) return phoneEnd(); state.cancel = true; if (imp.on) return; setStatus('Stopping…'); } }, '■ Stop');
       bar._status = h('span', { class: 'status' });
       bar._phone = h('button', { type: 'button', class: 'sg sg-btn sg-tint', onclick: phoneStart }, 'Scan with phone');
       bar._chip = h('span', { class: 'chip' }, 'Phone');
-      bar.append(...bar._groups, bar._phone, bar._chip, bar._stop, bar._status);
+      bar._file = h('input', { type: 'file', accept: '.xlsx', hidden: true, onchange: () => { const f = bar._file.files[0]; bar._file.value = ''; if (f) importFile(f); } });
+      bar._menu = h('div', { class: 'menu', hidden: true });
+      bar._import = h('button', { type: 'button', class: 'sg sg-btn sg-primary', onclick: (e) => { e.stopPropagation(); importMenu(); } });
+      bar._imp = h('span', { class: 'imp' }, bar._import, bar._menu, bar._file);
+      bar._pbChip = h('span', { class: 'chip pb' }, 'Pullbacks');
+      bar._okChip = h('span', { class: 'chip' });
+      bar._badChip = h('span', { class: 'chip bad' });
+      bar._fill = h('span', { class: 'fill' });
+      bar._done = h('button', { type: 'button', class: 'sg sg-btn', onclick: () => { imp.result = null; refreshToolbar(); } }, 'Done');
+      bar._report = h('table', { class: 'report' });
+      bar.append(...bar._groups, bar._imp, bar._phone, bar._chip, bar._pbChip, bar._okChip, bar._badChip, bar._stop, bar._status, bar._fill, bar._done, bar._report);
       return bar;
     }
     function refreshToolbar() {
@@ -220,19 +255,40 @@ AE.shard({
       const table = getTable(getModal());
       const label = (key, n) => AE.actionIcon('buybacks', 18) + 'Add all ' + GROUPS[key].label + (GROUPS[key].hint ? ' (' + GROUPS[key].hint + ')' : '') + ' · <span class="count">' + n + '</span>';
       const setHtml = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
+      const modal = getModal(), onBuybacks = !!modal && buybacksTabActive(modal), quiet = phone.run || imp.on || imp.result;
       for (const btn of bar._groups) {
         const n = table ? groupRows(table, btn.dataset.group).length : 0;
         setHtml(btn, label(btn.dataset.group, n));
         btn.disabled = state.running || n === 0;
-        btn.style.display = phone.run ? 'none' : '';
+        btn.style.display = quiet || !onBuybacks ? 'none' : '';
       }
-      const canPhone = mode() === 'buyback' && !!link() && !!orderNo();
+      const last = canImport() && AE.pullbacks.lastRun(), nLast = last ? last.items.length : 0;
+      setHtml(bar._import, AE.actionIcon('buybacks', 18) + 'Import pullbacks' + (nLast ? ' · <span class="count">' + nLast + '</span>' : ''));
+      bar._imp.style.display = canImport() && !quiet ? '' : 'none';
+      bar._import.disabled = state.running;
+      if (bar._imp.style.display === 'none') bar._menu.hidden = true;
+      bar._pbChip.style.display = imp.on ? '' : 'none';
+      const res = imp.result;
+      bar._okChip.style.display = res ? '' : 'none';
+      bar._okChip.textContent = res ? res.added + ' added' : '';
+      bar._badChip.style.display = res && res.failed.length ? '' : 'none';
+      const why = res && res.stopped ? 'Not added' : 'Not eligible';
+      bar._badChip.textContent = res ? res.failed.length + ' ' + why.toLowerCase() : '';
+      bar._done.style.display = res ? '' : 'none';
+      bar._report.style.display = res && res.failed.length ? '' : 'none';
+      if (res && bar._report._res !== res) {
+        bar._report._res = res;
+        bar._report.replaceChildren(h('tr', null, h('th', null, 'Serial number'), h('th', null, 'Description'), h('th')),
+          ...res.failed.map((x) => h('tr', null, h('td', null, x.serial), h('td', null, x.description), h('td', null, x.message || why))));
+      }
+      const canPhone = mode() === 'buyback' && !!link() && !!orderNo() && onBuybacks && !imp.on && !imp.result;
       bar._phone.style.display = canPhone && !phone.run ? '' : 'none';
       bar._phone.disabled = state.running || !table || getRows(table).length === 0;
       bar._chip.style.display = phone.run ? '' : 'none';
       bar._stop.style.display = state.running || phone.run ? '' : 'none';
       const ph = phone.run ? '<b>' + phone.added + ' / ' + phone.items.length + '</b>' + (phone.last ? ' · ' + AE.esc(phone.last) + ' added' : '') : '';
-      setHtml(bar._status, phone.run ? ph : (state.running ? '<span class="sg-spin"></span>' : '') + AE.esc(state.status || ''));
+      const ip = imp.on ? '<b>' + imp.added + ' / ' + imp.total + '</b>' + (imp.last ? ' · …' + AE.esc(imp.last.slice(-6)) + ' added' : '') : '';
+      setHtml(bar._status, phone.run ? ph : imp.on ? ip : imp.result ? '' : (state.running ? '<span class="sg-spin"></span>' : '') + AE.esc(state.status || ''));
     }
     const setStatus = (t) => { state.status = t; refreshToolbar(); };
 
@@ -251,7 +307,8 @@ AE.shard({
       if (existing && existing.dataset.mode !== mode() && !state.running) existing.remove();
       const modal = getModal();
       const table = modal ? getTable(modal) : null;
-      if (!modal || !table || !buybacksTabActive(modal)) { if (existing && !state.running) existing.remove(); return; }
+      const shown = modal && table && (buybacksTabActive(modal) || ((canImport() || imp.result) && damagedTabActive(modal)));
+      if (!shown) { if (existing && !state.running) existing.remove(); return; }
       if (!existing || !modal.contains(existing)) {
         if (existing) existing.remove();
         const { parent, next } = anchorFor(modal, table);
@@ -322,6 +379,96 @@ AE.shard({
         }
       } finally {
         state.running = false; state.cancel = false;
+        refreshToolbar();
+      }
+    }
+
+    // ---------- Import pullbacks (described above AE.buybacks) ----------
+    const imp = { on: false, total: 0, added: 0, last: '', result: null };
+    const canImport = () => mode() === 'buyback' && !!AE.pullbacks && typeof AE.pullbacks.importable === 'function' && !!orderNo();
+    const normSerial = (v) => String(v || '').trim().toUpperCase();
+    function importMenu() {
+      const bar = document.getElementById(TOOLBAR_ID);
+      if (!bar || state.running) return;
+      const last = AE.pullbacks.lastRun();
+      if (!last || !last.items.length) return bar._file.click();
+      if (!bar._menu.hidden) { bar._menu.hidden = true; return; }
+      bar._menu.replaceChildren(
+        h('button', { type: 'button', onclick: () => { bar._menu.hidden = true; importRun(last.items); } }, h('span', null, last.file || 'Scan Results.xlsx'), h('span', { class: 'count' }, String(last.items.length))),
+        h('hr'),
+        h('button', { type: 'button', onclick: () => { bar._menu.hidden = true; bar._file.click(); } }, 'Choose file'));
+      bar._menu.hidden = false;
+      const away = (e) => { if (!bar._imp.contains(e.target)) { bar._menu.hidden = true; document.removeEventListener('click', away, true); } };
+      document.addEventListener('click', away, true);
+    }
+    async function importFile(f) {
+      let items = [];
+      try {
+        const parsed = AE.pullbacks.parse(await AE.pullbacks.readXlsx(await f.arrayBuffer()));
+        if (parsed.kind === 'results') items = AE.pullbacks.importable(parsed.items);
+      } catch (_) {}
+      if (!items.length) { imp.result = null; return setStatus('No marked pullbacks in ' + f.name + '.'); }
+      importRun(items);
+    }
+    // Serials already among the order's lines (the order page's own tables, outside the popout).
+    function onOrder(modal) {
+      const have = new Set();
+      for (const t of document.querySelectorAll('table')) {
+        if (modal && modal.contains(t)) continue;
+        for (const td of t.querySelectorAll('tbody td')) { const v = normSerial(td.innerText); if (v) have.add(v); }
+      }
+      return have;
+    }
+    async function showTab(re) {
+      const modal = getModal(), tab = modal && tabButtons(modal, re)[0];
+      if (!tab) return false;
+      if (tab.getAttribute('aria-selected') !== 'true') { try { tab.click(); } catch (_) {} }
+      const ok = await waitUntil(() => { const m = getModal(); return m && tabButtons(m, re).some((b) => b.getAttribute('aria-selected') === 'true') && getTable(m); }, REFRESH_MS);
+      await sleep(600); // the list loads after the tab switches
+      return ok;
+    }
+    // Switch away and back so the list drops what was just added (read-only, as recover()).
+    async function bounce(re) {
+      const modal = getModal(), other = modal && tabButtons(modal, /^(buybacks|damaged)\s*\(\d+\)$/i).find((b) => !re.test((b.innerText || '').trim()));
+      if (!other) return;
+      try { other.click(); } catch (_) {}
+      await sleep(400);
+      await showTab(re);
+    }
+    async function importRun(items) {
+      if (state.running || phone.run || !orderNo()) return;
+      if (AE.status.blocked('buybacks')) return;
+      AE.track('buybacks:importPullbacks');
+      const want = new Map(items.map((x) => [normSerial(x.serial), x]));
+      const have = onOrder(getModal());
+      for (const k of [...want.keys()]) if (have.has(k)) want.delete(k);
+      Object.assign(imp, { on: true, total: want.size, added: 0, last: '', result: null });
+      state.running = true; state.cancel = false; state.status = '';
+      const order = orderNo(), errors = [], t0 = Date.now();
+      let calls = 0;
+      refreshToolbar();
+      try {
+        for (const re of [/^buybacks\s*\(\d+\)$/i, /^damaged\s*\(\d+\)$/i]) {
+          if (!want.size || state.cancel || !(await showTab(re))) continue;
+          const table = getTable(getModal());
+          // Only parts that are rows of this tab get a call (Portal makes none for a part it won't take).
+          const rows = table ? getRows(table).filter((r) => want.has(normSerial(r.serial))) : [];
+          for (const r of rows) {
+            if (state.cancel || Date.now() - t0 > WALL_MS || calls >= HARD_CAP || orderNo() !== order) break;
+            const key = normSerial(r.serial), it = want.get(key);
+            if (!it) continue;
+            calls++;
+            const res = await AE.buybacks.addAndScan(call, order, r.serial);
+            want.delete(key);
+            if (res.state === 'added') { imp.added++; imp.last = r.serial; } else errors.push(Object.assign({}, it, { message: res.message }));
+            refreshToolbar();
+            await sleep(GAP_MS);
+          }
+          if (rows.length) await bounce(re);
+        }
+      } finally {
+        imp.result = { added: imp.added, failed: errors.concat([...want.values()]), stopped: state.cancel };
+        imp.on = false; state.running = false; state.cancel = false;
         refreshToolbar();
       }
     }

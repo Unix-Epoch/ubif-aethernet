@@ -23,6 +23,8 @@
   marked); same layout as the script's. Uploading a results file (it has a Scanned Serial column) picks the run up again: scanned
   items not yet marked in Portal (Linkpearl's files, which can't reach Portal) are marked first, then scanning carries on.
   Progress is kept in this browser (ae_pullback_session), so a reload resumes.
+  When a run has nothing left to scan, its results file downloads once and its marked items are kept (ae_pullback_last) for
+  Bountiful Yield's Import pullbacks on a buyback order.
 
   The .xlsx reader/writer is a small one of our own (no SheetJS): reading inflates with DecompressionStream('deflate-raw'),
   writing stores the parts uncompressed.
@@ -347,7 +349,26 @@ AE.pullbacks = (() => {
     return { ok: false, message: 'status ' + r.status + (r.text ? ': ' + String(r.text).slice(0, 200) : '') };
   }
 
-  return { RESULT_HEADERS, category, readXlsx, readCsv, writeXlsx, unzip, parse, stores, forStore, results, fileName, unmarked, counts, mark, norm, storeNum, stamp, blank, fillOf };
+  // What Bountiful Yield imports into a buyback order: the items marked in Portal (matched, overridden, already marked), once
+  // each, by the serial that was marked.
+  function importable(items) {
+    const seen = new Set(), out = [];
+    for (const it of items || []) {
+      if (it.status !== 'matched' && it.status !== 'overridden') continue;
+      if (it.backend_status !== 'success' && it.backend_status !== 'skipped-already-marked') continue;
+      const serial = String(it.scanned_serial || it.serial || '').trim();
+      if (!serial || seen.has(norm(serial))) continue;
+      seen.add(norm(serial));
+      out.push({ serial, sku: String(it.sku == null ? '' : it.sku), description: String(it.description == null ? '' : it.description) });
+    }
+    return out;
+  }
+  // The last completed run, kept for Bountiful Yield's Import pullbacks: { file, store, at, items: importable(…) }.
+  const LAST = 'ae_pullback_last';
+  const lastRun = () => { try { const s = GM_getValue(LAST, null); return s && Array.isArray(s.items) ? s : null; } catch (_) { return null; } };
+  const keepRun = (file, store, items) => { try { GM_setValue(LAST, { file, store, at: Date.now(), items: importable(items) }); } catch (_) {} };
+
+  return { importable, lastRun, keepRun, RESULT_HEADERS, category, readXlsx, readCsv, writeXlsx, unzip, parse, stores, forStore, results, fileName, unmarked, counts, mark, norm, storeNum, stamp, blank, fillOf };
 })();
 
 AE.shard({
@@ -561,6 +582,11 @@ AE.shard({
     function showDone() {
       view = 'done';
       const c = P.counts(S.items);
+      // A finished run downloads its results once and is kept for Bountiful Yield's Import pullbacks.
+      if (!c.pending) {
+        P.keepRun(P.fileName(S.file, S.store), S.store, S.items);
+        if (!S.downloaded) { S.downloaded = true; save(S); download(); }
+      }
       const rows = [['Total items', c.total], ['Matched', c.matched], ['Overridden', c.overridden]];
       if (c.already) rows.push(['Already marked', c.already]);
       rows.push(['Skipped', c.skipped]);
