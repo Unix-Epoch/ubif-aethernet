@@ -1,0 +1,34 @@
+# The Aethernet connector → mcp.aethersp.here: a read-only MCP server that AI clients add as a remote connector (src/index.js).
+# Reads the tracker D1 (work orders, sales, metrics, Retrace) and Waymark's D1 (store list, tags); writes only its own OAuth rows and access_log.
+# Before the first deploy: the tracker migration migrations/2026-11-30-mcp.sql, and mcp.aethersp.here/authorize added as a destination of the admin
+# site's Access application (same sign-in, same audience tag below). Only /authorize goes behind Access: /mcp, /token and the metadata must stay open.
+name = "aethernet-mcp"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+workers_dev = false
+routes = [{ pattern = "mcp.aethersp.here", custom_domain = true }]
+
+[[d1_databases]]
+binding = "TR"
+database_name = "aethernet-tracker"
+database_id = "08abe72b-5ba4-4934-8013-1f8b6b1a8825"
+
+[[d1_databases]]
+binding = "AE"
+database_name = "aethernet-waymark"
+database_id = "59394e23-6903-4b1b-bb41-43abf19f3915"
+
+[vars]
+# Developers: every store, every tool (the SQL tool is theirs only). Everyone else comes from the admin site's people list.
+TRACKER_OWNERS = "green.trimar@gmail.com"
+HOME_STORE = "914"
+STORE_TZ = "America/New_York"
+# Cloudflare Access for /authorize: the admin site's team domain and application audience (AUD) tag (admin-worker/wrangler.toml). Empty = sign-in refused.
+TEAM_DOMAIN = "ancient-river-3aec.cloudflareaccess.com"
+POLICY_AUD = "051b24b27e2ddebd6df2b54471ea5fbecfe972925d33421f0c2b632ef74e6115"
+
+# Per person: 60 MCP calls a minute.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1004"
+simple = { limit = 60, period = 60 }

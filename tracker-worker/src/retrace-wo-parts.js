@@ -19,14 +19,16 @@
             - part lines (a label serial, not B-…, sku not an ignored item) → inv_wo_parts (the WO's set replaced), the label's WO link
               (inv_labels.wo: a label sold on several WOs keeps the latest sale), sales order → WO (inv_so_wo, source 'salesorder'),
               and one 'used' movement on ref_type 'wo' per label unless the WO's cart already gave it one (the cart diff, the same sale);
+              a line with a negative quantity (the label returned on this WO) is kept in inv_wo_parts only: no WO link, no movement;
             - no part lines: 'empty' (done, nothing to link);
             - failed (the read failed, or the answer is not a sales order for this cart): tried again later; after TRIES_MAX failures 'gave_up',
               so the backfill always ends. A WO this store's tracker doesn't hold is rejected.
           State per WO: inv_wo_sold (migrations/2026-10-26-retrace-wo-parts.sql).
 */
+import { json, fail, readJson, now } from './http.js';
 import { cleanLabel, itemOfLabel, isoAt, ignoredItem, NOW_KIND } from './retrace.js';
 import { nowCols, rowNow } from './retrace-now.js';
-import { insertMv, soWo, tombs, chunks } from './retrace-api.js';
+import { insertMv, soWo, tombs, chunks } from './retrace-core.js';
 
 export const WOS_ASK = 25, TRIES_MAX = 5;
 const CLAIM_MIN = 10, RESULTS_MAX = 50, LINES_MAX = 200;
@@ -54,10 +56,10 @@ export function partLines(order) {
   return out;
 }
 
-export async function woSoldRoute(req, T, store, path, H) {
+export async function woSoldRoute(req, T, store, path) {
   if (path === '/retrace/wo-sold/need' && req.method === 'POST') {
-    const b = await H.readJson(req, 2000);
-    const want = Math.min(Math.max(Number.isInteger(b.want) ? b.want : WOS_ASK, 0), WOS_ASK), at = H.now();
+    const b = await readJson(req, 2000);
+    const want = Math.min(Math.max(Number.isInteger(b.want) ? b.want : WOS_ASK, 0), WOS_ASK), at = now();
     const open = `${SOLD} AND typeof(${CART}) = 'text' AND ${CART} <> '' AND (s.wo IS NULL OR s.state NOT IN ${DONE_STATES})`;
     const rows = want ? (await T.prepare(`SELECT CAST(w.wo AS TEXT) AS wo, ${CART} AS cart_id FROM workorders w
         LEFT JOIN inv_wo_sold s ON s.store = w.store AND s.wo = CAST(w.wo AS TEXT)
@@ -69,13 +71,13 @@ export async function woSoldRoute(req, T, store, path, H) {
           ON CONFLICT (store, wo) DO UPDATE SET claimed_until = excluded.claimed_until, cart_id = excluded.cart_id, updated_at = excluded.updated_at`).bind(store, r.wo, r.cart_id, until, at)));
     }
     const left = (await T.prepare(`SELECT COUNT(*) AS n FROM workorders w LEFT JOIN inv_wo_sold s ON s.store = w.store AND s.wo = CAST(w.wo AS TEXT) WHERE w.store = ?1 AND ${open}`).bind(store).first()).n;
-    return H.json({ wos: rows.map((r) => ({ wo: r.wo, cart_id: r.cart_id })), left });
+    return json({ wos: rows.map((r) => ({ wo: r.wo, cart_id: r.cart_id })), left });
   }
 
   if (path === '/retrace/wo-sold' && req.method === 'POST') {
-    const b = await H.readJson(req, 1000000);
-    if (!Array.isArray(b.results) || b.results.length > RESULTS_MAX) return H.fail(400, 'results: a list of at most ' + RESULTS_MAX);
-    const at = H.now(), out = { done: 0, empty: 0, failed: 0, gave_up: 0, rejected: 0, labels: 0 };
+    const b = await readJson(req, 1000000);
+    if (!Array.isArray(b.results) || b.results.length > RESULTS_MAX) return fail(400, 'results: a list of at most ' + RESULTS_MAX);
+    const at = now(), out = { done: 0, empty: 0, failed: 0, gave_up: 0, rejected: 0, labels: 0 };
     for (const r of b.results) {
       const wo = woId(r && r.wo);
       const w = wo ? await T.prepare(`SELECT CAST(wo AS TEXT) AS wo, sold_at, ${CART.replace('w.plain', 'plain')} AS cart_id FROM workorders WHERE store = ? AND wo = ?`).bind(store, Number(wo)).first() : null;
@@ -102,6 +104,9 @@ export async function woSoldRoute(req, T, store, path, H) {
       for (const x of parts) {
         stmts.push(T.prepare(`INSERT OR REPLACE INTO inv_wo_parts (store, wo, line, label, item, sku, name, quantity, price, serial_status, line_type, sales_order, sold_at, recorded_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(store, wo, x.line, x.label, x.item, x.sku, x.name, x.quantity, x.price, x.serial_status, x.line_type, so, soldAt, at));
+        // a negative-quantity line is the label coming back on this WO (a defective part pulled and replaced, a refunded part): not a use,
+        // so it neither moves the label's WO link nor adds a 'used' movement (live at 914: 616885-0000141297, qty -1 on WO 500513380)
+        if (x.quantity != null && x.quantity < 0) continue;
         // the label's WO: this one, unless the label is on record on another WO after this sale (sold there later, or a cart / parts movement
         // there since: the backfill runs oldest first, and a WO seen sold just now, or reserved now, may already have linked it)
         stmts.push(T.prepare(`INSERT INTO inv_labels (store, label, item, wo, sales_order, first_seen, last_seen, need_history, queued_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 2, ?6)
@@ -120,7 +125,7 @@ export async function woSoldRoute(req, T, store, path, H) {
       await chunks(T, stmts);
       out[parts.length ? 'done' : 'empty']++; out.labels += parts.length;
     }
-    return H.json(out);
+    return json(out);
   }
   return null;
 }

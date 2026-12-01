@@ -23,6 +23,8 @@
   marked); same layout as the script's. Uploading a results file (it has a Scanned Serial column) picks the run up again: scanned
   items not yet marked in Portal (Linkpearl's files, which can't reach Portal) are marked first, then scanning carries on.
   Progress is kept in this browser (ae_pullback_session), so a reload resumes.
+  When a run has nothing left to scan, its results file downloads once and its marked items are kept (ae_pullback_last) for
+  Bountiful Yield's Import pullbacks on a buyback order.
 
   The .xlsx reader/writer is a small one of our own (no SheetJS): reading inflates with DecompressionStream('deflate-raw'),
   writing stores the parts uncompressed.
@@ -347,7 +349,26 @@ AE.pullbacks = (() => {
     return { ok: false, message: 'status ' + r.status + (r.text ? ': ' + String(r.text).slice(0, 200) : '') };
   }
 
-  return { RESULT_HEADERS, category, readXlsx, readCsv, writeXlsx, unzip, parse, stores, forStore, results, fileName, unmarked, counts, mark, norm, storeNum, stamp, blank, fillOf };
+  // What Bountiful Yield imports into a buyback order: the items marked in Portal (matched, overridden, already marked), once
+  // each, by the serial that was marked.
+  function importable(items) {
+    const seen = new Set(), out = [];
+    for (const it of items || []) {
+      if (it.status !== 'matched' && it.status !== 'overridden') continue;
+      if (it.backend_status !== 'success' && it.backend_status !== 'skipped-already-marked') continue;
+      const serial = String(it.scanned_serial || it.serial || '').trim();
+      if (!serial || seen.has(norm(serial))) continue;
+      seen.add(norm(serial));
+      out.push({ serial, sku: String(it.sku == null ? '' : it.sku), description: String(it.description == null ? '' : it.description) });
+    }
+    return out;
+  }
+  // The last completed run, kept for Bountiful Yield's Import pullbacks: { file, store, at, items: importable(…) }.
+  const LAST = 'ae_pullback_last';
+  const lastRun = () => { try { const s = GM_getValue(LAST, null); return s && Array.isArray(s.items) ? s : null; } catch (_) { return null; } };
+  const keepRun = (file, store, items) => { try { GM_setValue(LAST, { file, store, at: Date.now(), items: importable(items) }); } catch (_) {} };
+
+  return { importable, lastRun, keepRun, RESULT_HEADERS, category, readXlsx, readCsv, writeXlsx, unzip, parse, stores, forStore, results, fileName, unmarked, counts, mark, norm, storeNum, stamp, blank, fillOf };
 })();
 
 AE.shard({
@@ -561,6 +582,11 @@ AE.shard({
     function showDone() {
       view = 'done';
       const c = P.counts(S.items);
+      // A finished run downloads its results once and is kept for Bountiful Yield's Import pullbacks.
+      if (!c.pending) {
+        P.keepRun(P.fileName(S.file, S.store), S.store, S.items);
+        if (!S.downloaded) { S.downloaded = true; save(S); download(); }
+      }
       const rows = [['Total items', c.total], ['Matched', c.matched], ['Overridden', c.overridden]];
       if (c.already) rows.push(['Already marked', c.already]);
       rows.push(['Skipped', c.skipped]);
@@ -655,12 +681,15 @@ AE.shard({
       const L = link();
       if (!L || !S || !S.phone) return;
       const rows = S.items.map((it, i) => [i, String(it.sku), String(it.description), String(it.serial), phoneState(it)]);
-      const parts = Math.max(1, Math.ceil(rows.length / RUN_PART));
-      for (let p = 0; p < parts; p++) L.send('pullbacks.run', { run: S.phone, file: S.file, store: P.storeNum(S.store) || String(S.store), part: p, parts, items: rows.slice(p * RUN_PART, (p + 1) * RUN_PART) }, { wake: wake && p === 0 });
+      L.sendParts('pullbacks.run', { run: S.phone, file: S.file, store: P.storeNum(S.store) || String(S.store) }, rows, { size: RUN_PART, wake });
     }
+    // While the phone scans, this tab keeps the Linkshell socket (its session is the one in memory here).
+    let unhold = null;
+    function phoneHold() { const L = link(); if (L && !unhold) unhold = L.hold(() => { unhold = null; }); }
     function phoneStart() {
       if (!S || !link()) return;
       S.phone = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, '0')).join('');
+      phoneHold();
       save(S); sendRun(true); setChip();
     }
     function phoneEnd() {
@@ -668,6 +697,7 @@ AE.shard({
       const L = link();
       if (L) L.send('pullbacks.end', { run: S.phone });
       S.phone = null; save(S); setChip();
+      if (unhold) { unhold(); unhold = null; }
     }
     function tellPhone(i, message) {
       const L = link(), it = S && S.items[i];
@@ -681,12 +711,16 @@ AE.shard({
       if (view === 'done') return showDone();
       if (view === 'scan') return S.items.some(queued) ? batch() : firstPending() == null ? showDone() : showScan();
     }
-    async function fromPhone(op, b) {
+    // why: AE.linkshell.paused()'s answer for this message ('' when the page may act on it).
+    async function fromPhone(op, b, why) {
       if (!ui) S = load(); // the dialog is closed: the saved session
       if (!S || !S.phone || !b || b.run !== S.phone) return;
       if (op === 'join') return sendRun();
       const i = Number(b.i), it = S.items[i];
       if (!Number.isInteger(i) || !it) return;
+      // Aethernet has stopped on this page, or Portal moved to another store: nothing is marked or changed. A scan is answered as a
+      // failed mark is; a skip or undo gets the item's state as it still is here.
+      if (why) { const L = link(); if (L) L.send('pullbacks.result', { run: S.phone, i, state: op === 'scan' && it.status === 'pending' ? 'failed' : phoneState(it), message: why }); return; }
       if (op === 'scan') {
         const v = String(b.serial || '').trim();
         if (it.status !== 'pending' || !v) return tellPhone(i);
@@ -712,7 +746,15 @@ AE.shard({
         save(S); tellPhone(i);
       }
     }
-    if (AE.linkshell) for (const op of ['scan', 'skip', 'undo', 'join']) AE.linkshell.on('pullbacks.' + op, (b) => fromPhone(op, b));
+    // The page is asked about before each message of this run, one at a time, so the phone's messages are still handled in the order
+    // they came.
+    let asked = Promise.resolve('');
+    if (AE.linkshell) for (const op of ['scan', 'skip', 'undo', 'join']) AE.linkshell.on('pullbacks.' + op, (b) => {
+      const s = ui ? S : load();
+      if (!s || !s.phone || !b || b.run !== s.phone) return;
+      const why = asked = asked.then(() => (op === 'join' ? '' : AE.linkshell.paused()));
+      return why.then((w) => fromPhone(op, b, w));
+    });
 
     // ---------------------------------------------------------- entry points
     // A Pullbacks tile on the Inventory hub: a copy of Portal's Inventory Count tile (<a class="cards-link"> around a simple-card),
