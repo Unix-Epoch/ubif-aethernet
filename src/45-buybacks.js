@@ -37,14 +37,18 @@
                 buybacks.join    { run }   the list again
 */
 /*
-  Import pullbacks (RMA order page): the parts of a Pullbacks run (Elusive Jump, src/66-pullbacks.js; dev-only, so the button
-  shows only where AE.pullbacks exists) are already lines of the store's RMA order; this scans them, one call each, as Portal's
-  own scan does (captured live at 914, Dec 1, 2026):
-    POST /api/boh/rma-order-lines/{order}/status  { rmaOrderNumber, serialNumbers: [serial] }  → { ErrorMessage, Success, DebugMessage }
-  The source is the last completed run (AE.pullbacks.lastRun) or a results .xlsx the user picks, either way only the parts marked
-  in Portal (AE.pullbacks.importable). The order is read first (GET /api/boh/rma-order/{order}, details[].serial_id, as Retrace
-  reads it): a part that isn't one of its lines gets no call and is listed as Not on this order. If that read fails, every part
-  is sent and Portal's answer decides. Anything short of Success: true is a failure, with Portal's ErrorMessage when it gives one.
+  Import pullbacks (RMA order, "Add RMA parts" popout): adds the parts of a Pullbacks run (Elusive Jump, src/66-pullbacks.js;
+  dev-only, so the button shows only where AE.pullbacks exists) to the RMA order and scans them. The source is the last completed
+  run (AE.pullbacks.lastRun) or a results .xlsx the user picks, either way only the parts marked in Portal (AE.pullbacks.importable).
+  1. The order is read (GET /api/boh/rma-order/{order}, details[].serial_id, as Retrace reads it).
+  2. Each part not on it yet is added the way a person would: its popout row's own "+" is clicked, waiting for the row to leave
+     the list (as Add all RMA parts), so Portal makes its own add call and only parts it lists can be added.
+  3. The order is read again, and every part on it is scanned, one call each, as Portal's own scan does (captured live at 914,
+     Dec 1, 2026):
+       POST /api/boh/rma-order-lines/{order}/status  { rmaOrderNumber, serialNumbers: [serial] }  → { ErrorMessage, Success, DebugMessage }
+     Anything short of Success: true is a failure, with Portal's ErrorMessage when it gives one.
+  A part that ends up neither added nor on the order is listed as Not eligible. If the order can't be read, the parts added in
+  step 2 and the parts with no popout row are scanned, and Portal's answer decides.
 */
 AE.buybacks = {
   // call(method, path, body) → { status, json }. → { state: 'scanned' | 'failed', message? }
@@ -486,7 +490,7 @@ AE.shard({
       show(bar._imp, !imp.on && !res);
       if ((imp.on || res) && !bar._menu.hidden) bar._menu.hidden = true;
       show(bar._pb, imp.on); show(bar._stop, imp.on); show(bar._done, !!res);
-      const st = imp.on ? '<b>' + imp.done + ' / ' + imp.total + '</b>' + (imp.last ? ' · …' + AE.esc(imp.last.slice(-6)) + ' scanned' : '') : res ? '' : AE.esc(imp.note || '');
+      const st = imp.on ? '<b>' + imp.done + ' / ' + imp.total + '</b>' + (imp.last ? ' · …' + AE.esc(imp.last.slice(-6)) + (imp.phase === 'add' ? ' added' : ' scanned') : '') : res ? '' : AE.esc(imp.note || '');
       if (bar._status.innerHTML !== st) bar._status.innerHTML = st;
       show(bar._ok, !!res); show(bar._bad, !!(res && res.failed.length)); show(bar._report, !!(res && res.failed.length));
       if (res) {
@@ -500,18 +504,12 @@ AE.shard({
         }
       }
     }
-    // Above the order's lines: the first table on the page outside a popout, else the top of the page's content.
-    function rmaAnchor() {
-      const t = [...document.querySelectorAll('table')].find((x) => isVisible(x) && !x.closest('[role="dialog"]'));
-      if (t) { let n = t; while (n.parentElement && n.parentElement.children.length === 1 && n.parentElement !== document.body) n = n.parentElement; return n; }
-      return null;
-    }
+    // In the "Add RMA parts" popout, under Bountiful Yield's toolbar.
     function syncRma() {
       const bar = document.getElementById(RMA_BAR);
-      if (!canImport()) { if (bar && !imp.on) bar.remove(); return; }
-      const at = rmaAnchor();
-      if (!at) return;
-      if (!bar || bar.nextSibling !== at) at.parentElement.insertBefore(bar || buildRmaBar(), at);
+      const modal = canImport() && mode() === 'rma' ? getModal() : null, tb = modal && document.getElementById(TOOLBAR_ID);
+      if (!tb || !modal.contains(tb)) { if (bar && !imp.on) bar.remove(); return; }
+      if (!bar || bar.previousSibling !== tb) tb.after(bar || buildRmaBar());
       refreshRma();
     }
     function importMenu() {
@@ -537,31 +535,66 @@ AE.shard({
       if (!items.length) { imp.note = 'No marked pullbacks in ' + f.name; return refreshRma(); }
       importRun(items);
     }
+    const keyOf = (v) => String(v || '').trim().toUpperCase();
+    async function rmaLines(order) {
+      const o = await call('GET', '/api/boh/rma-order/' + encodeURIComponent(order));
+      return o.status === 200 ? AE.buybacks.rmaSerials(o.json) : null;
+    }
+    // Each part not on the order yet: its row's "+" in the popout, waiting for the row to leave the list (as addAll).
+    async function addRows(want, added) {
+      const tries = new Map(), t0 = Date.now();
+      let clicks = 0;
+      while (want.size && !imp.cancel && Date.now() - t0 < WALL_MS && clicks < HARD_CAP) {
+        const table = getTable(getModal());
+        if (!table) return;
+        const pick = (t) => getRows(t).find((r) => want.has(keyOf(r.serial)) && (tries.get(keyOf(r.serial)) || 0) < MAX_TRIES);
+        const next = pick(table);
+        if (!next) {
+          const empty = getRows(table).length === 0; // the list empties for a moment while it refetches after an add
+          if (!(await waitUntil(() => { const t = getTable(getModal()); return t && pick(t); }, empty ? REFRESH_MS : 1500))) return;
+          continue;
+        }
+        const key = keyOf(next.serial);
+        tries.set(key, (tries.get(key) || 0) + 1);
+        try { next.btn.click(); } catch (_) {}
+        clicks++;
+        if (await waitUntil(() => { const t = getTable(getModal()); return !t || !getRows(t).some((r) => keyOf(r.serial) === key); }, SETTLE_MS)) {
+          want.delete(key); added.add(key); imp.done++; imp.last = next.serial; refreshRma();
+        }
+        await sleep(GAP_MS);
+      }
+    }
     async function importRun(items) {
       const order = rmaOrderNo();
-      if (imp.on || !order) return;
+      if (imp.on || state.running || !order) return;
       if (AE.status.blocked('buybacks')) return;
       AE.track('buybacks:importPullbacks');
-      Object.assign(imp, { note: '', on: true, cancel: false, total: items.length, done: 0, last: '', result: null });
-      const failed = [];
+      Object.assign(imp, { note: '', on: true, cancel: false, phase: 'add', total: 0, done: 0, last: '', result: null });
+      state.running = true; refreshToolbar();
+      const failed = [], added = new Set();
       let scanned = 0;
       refreshRma();
       try {
-        const o = await call('GET', '/api/boh/rma-order/' + encodeURIComponent(order));
-        const lines = o.status === 200 ? AE.buybacks.rmaSerials(o.json) : null;
+        const before = await rmaLines(order);
+        const want = new Map(items.filter((it) => !before || !before.has(keyOf(it.serial))).map((it) => [keyOf(it.serial), it]));
+        imp.total = want.size;
+        await addRows(want, added);
+        const lines = await rmaLines(order);
+        const onOrder = (it) => added.has(keyOf(it.serial)) || (lines ? lines.has(keyOf(it.serial)) : !want.has(keyOf(it.serial)));
+        Object.assign(imp, { phase: 'scan', total: items.filter(onOrder).length, done: 0, last: '' });
+        refreshRma();
         for (const it of items) {
+          if (!onOrder(it)) { failed.push(Object.assign({}, it, { message: imp.cancel ? 'Stopped' : 'Not eligible' })); continue; }
           if (imp.cancel || rmaOrderNo() !== order) { failed.push(Object.assign({}, it, { message: 'Stopped' })); continue; }
-          if (lines && !lines.has(String(it.serial).trim().toUpperCase())) failed.push(Object.assign({}, it, { message: 'Not on this order' }));
-          else {
-            const r = await AE.buybacks.scanRma(call, order, it.serial);
-            if (r.state === 'scanned') { scanned++; imp.last = it.serial; } else failed.push(Object.assign({}, it, { message: r.message }));
-            await sleep(GAP_MS);
-          }
+          const r = await AE.buybacks.scanRma(call, order, it.serial);
+          if (r.state === 'scanned') { scanned++; imp.last = it.serial; } else failed.push(Object.assign({}, it, { message: r.message }));
           imp.done++; refreshRma();
+          await sleep(GAP_MS);
         }
       } finally {
         imp.result = { scanned, failed };
         imp.on = false; imp.cancel = false;
+        state.running = false; refreshToolbar();
         refreshRma();
       }
     }
