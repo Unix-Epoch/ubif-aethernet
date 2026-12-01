@@ -42,11 +42,11 @@ fun CountsRoute(navigate: (String) -> Unit) {
     CountScreen(
         ui,
         CountActions(
-            onBack = { back?.onBackPressed() }, onCode = vm::onCode, onLand = vm::showLand,
+            onBack = { back?.onBackPressed() }, onCode = vm::onCode, onSnap = { codes -> codes.forEach(vm::onCode) }, onLand = vm::showLand,
             onItem = { item -> store()?.let { navigate(Routes.retraceItem(it, item)) } },
             onSerial = { item, serial -> store()?.let { navigate(Routes.retraceLabel(it, Counts.label(item, serial))) } },
         ),
         // Serial labels: Code 128, 39 and 93.
-        camera = { onCode -> PullbackCamera("", onCode, SERIAL_FORMATS) },
+        camera = { onCode, snap -> PullbackCamera("", onCode, SERIAL_FORMATS, onSnap = snap.onSnap, snapNow = snap.now) },
     )
 }

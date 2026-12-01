@@ -47,6 +47,30 @@ data class PbSession(
             return with(idx!!, it.copy(status = PbStatus.Matched, scanned = v, match = "YES", scannedAt = now)).advance(true)
         return copy(last = v, msg = PbMsg.Mismatch, lastOk = false)
     }
+    /**
+     * Snap: every code that is a pending item's serial marks that item, in any order (each goes on [history], so Undo takes them back
+     * one by one). The current item stays current unless it was one of them. Codes not on the list are left alone.
+     */
+    fun scanMany(codes: List<String>, now: String = Pullbacks.stamp()): PbSession {
+        var s = this
+        val marked = mutableListOf<Int>()
+        for (raw in codes) {
+            val v = raw.trim()
+            val j = s.items.indexOfFirst { it.status == PbStatus.Pending && Pullbacks.norm(it.serial) == Pullbacks.norm(v) }
+            if (j < 0) continue
+            s = s.with(j, s.items[j].copy(status = PbStatus.Matched, scanned = v, match = "YES", scannedAt = now))
+            marked += j
+        }
+        if (marked.isEmpty()) return this
+        val at = idx
+        val next = when {
+            at != null && s.items[at].status == PbStatus.Pending -> at
+            at != null -> s.nextPending(at)
+            else -> null
+        }
+        return s.copy(history = history + marked, idx = next, last = null, msg = null, lastOk = true)
+    }
+
     fun acceptAnyway(now: String = Pullbacks.stamp()): PbSession {
         val it = current ?: return this
         val v = last ?: return this

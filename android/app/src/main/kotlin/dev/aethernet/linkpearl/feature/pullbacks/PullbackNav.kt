@@ -71,10 +71,10 @@ fun PullbacksRoute() {
             onBack = { back?.onBackPressed() },
             onOpenFile = { pick.launch(arrayOf(XLSX, "text/csv", "text/comma-separated-values", "application/vnd.ms-excel", "application/octet-stream")) },
             onResume = vm::resume, onDiscard = vm::discard, onPickStore = vm::pickStore, onChangeFile = { vm.changeFile() }, onStart = vm::start,
-            onScan = vm::scan, onAccept = vm::acceptAnyway, onSkip = vm::skip, onUndo = vm::undo, onScanSkipped = vm::scanSkipped, onNewFile = { vm.newFile() },
+            onScan = vm::scan, onSnap = vm::snap, onAccept = vm::acceptAnyway, onSkip = vm::skip, onUndo = vm::undo, onScanSkipped = vm::scanSkipped, onNewFile = { vm.newFile() },
             onShare = { vm.results()?.let { (name, bytes) -> scope.launch { share(context, name, bytes) } } },
         ),
-        camera = { expected, onCode -> PullbackCamera(expected, onCode) },
+        camera = { expected, onCode, snap -> PullbackCamera(expected, onCode, onSnap = snap.onSnap, snapNow = snap.now) },
     )
 }
 
