@@ -124,4 +124,26 @@ await test('a scan for another run is ignored without asking anything', async ()
   assert.deepEqual([s.sent, s.fetched, s.page.asked], [[], [], 0]);
 });
 
+// Import pullbacks on an RMA order: the scan call captured at store 914 on Dec 1, 2026 (keys exact; values made up).
+const RMA = 'UBFPO000000001', PART = '100000-0000000001';
+await test('RMA scan: the body Portal sends, Success: true is scanned', async () => {
+  const p = portal({ status: 200, json: { $id: '1', ErrorMessage: '', Success: true, DebugMessage: '' } });
+  assert.deepEqual(await B.scanRma(p.call, RMA, PART), { state: 'scanned' });
+  assert.deepEqual(p.calls, [['POST', '/api/boh/rma-order-lines/' + RMA + '/status', { rmaOrderNumber: RMA, serialNumbers: [PART] }]]);
+});
+
+await test("RMA scan: anything else fails, with Portal's message when it gives one", async () => {
+  assert.deepEqual(await B.scanRma(portal({ status: 200, json: { ErrorMessage: 'Already scanned', Success: false } }).call, RMA, PART), { state: 'failed', message: 'Already scanned' });
+  assert.deepEqual(await B.scanRma(portal({ status: 200, json: { Success: false } }).call, RMA, PART), { state: 'failed', message: "Portal didn't scan it" });
+  assert.deepEqual(await B.scanRma(portal({ status: 500, json: null }).call, RMA, PART), { state: 'failed', message: 'Portal answered HTTP 500' });
+  assert.deepEqual(await B.scanRma(portal({ status: 0 }).call, RMA, PART), { state: 'failed', message: 'No connection to Portal' });
+});
+
+await test("RMA order's serials come from details[].serial_id; no details list is unknown", async () => {
+  const o = JSON.parse(fs.readFileSync(new URL('../tracker-worker/test/fixtures/retrace/rma-order.json', import.meta.url), 'utf8'));
+  assert.deepEqual([...B.rmaSerials(o)], o.details.map((l) => l.serial_id.toUpperCase()));
+  assert.equal(B.rmaSerials({}), null);
+  assert.equal(B.rmaSerials(null), null);
+});
+
 console.log(n + ' passed');
