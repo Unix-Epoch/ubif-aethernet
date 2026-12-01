@@ -56,6 +56,7 @@ fun noteFor(ping: OrderingPing): PushNote =
 fun noteFor(ping: PushPing, pcName: String): PushNote = when (ping.kind) {
     "pullbacks.run" -> PushNote(ping.id, "Pullbacks ready to scan", pcName, Routes.LINKSHELL)
     "buybacks.run" -> PushNote(ping.id, "Buybacks ready to scan", pcName, Routes.LINKSHELL)
+    "counts.land" -> PushNote(ping.id, "Count ready to scan", pcName, Routes.LINKSHELL)
     else -> PushNote(ping.id, "Linkshell request", pcName, Routes.LINKSHELL)
 }
 

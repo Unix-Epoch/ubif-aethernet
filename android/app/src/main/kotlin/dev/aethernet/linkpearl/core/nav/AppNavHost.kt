@@ -26,6 +26,7 @@ import dev.aethernet.linkpearl.feature.pullbacks.pullbacksGraph
 import dev.aethernet.linkpearl.feature.morningcheck.morningCheckGraph
 import dev.aethernet.linkpearl.feature.linkshell.linkshellGraph
 import dev.aethernet.linkpearl.feature.buybacks.buybacksGraph
+import dev.aethernet.linkpearl.feature.counts.countsGraph
 import dev.aethernet.linkpearl.feature.trends.trendsGraph
 import dev.aethernet.linkpearl.feature.retrace.retraceGraph
 import dev.aethernet.linkpearl.feature.scan.scanGraph
@@ -82,6 +83,7 @@ private fun MainShell() {
             pullbacksGraph()
             linkshellGraph(navigate = { nav.navigate(it) })
             buybacksGraph()
+            countsGraph(navigate = { nav.navigate(it) })
             morningCheckGraph(navigate = { nav.navigate(it) })
             // Alerts and Settings open each other's screens (alert settings, a work order) inside this one back stack, so Back returns to them.
             alertsGraph(navigate = nav::navigate)

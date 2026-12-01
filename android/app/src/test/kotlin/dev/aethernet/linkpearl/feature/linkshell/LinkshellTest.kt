@@ -12,6 +12,11 @@ import dev.aethernet.linkpearl.core.data.ApiResult
 import dev.aethernet.linkpearl.core.data.Credentials
 import dev.aethernet.linkpearl.core.data.LinkpearlJson
 import dev.aethernet.linkpearl.core.data.P256
+import dev.aethernet.linkpearl.feature.counts.CountLink
+import dev.aethernet.linkpearl.feature.counts.CountViewModel
+import dev.aethernet.linkpearl.feature.counts.Counts
+import dev.aethernet.linkpearl.feature.counts.CtScanState
+import dev.aethernet.linkpearl.feature.counts.CtUi
 import dev.aethernet.linkpearl.feature.morningcheck.MorningCheckLink
 import dev.aethernet.linkpearl.feature.pullbacks.PbSession
 import dev.aethernet.linkpearl.feature.pullbacks.PbStatus
@@ -345,6 +350,65 @@ class LinkshellTest {
         assertEquals(BbUi.None(stopped = true), vm.state.value)
         assertTrue(Buybacks.isLabel("B-660482-0000012671"))
         assertTrue(!Buybacks.isLabel("I-0017390417"))
+    }
+
+    // ---------------------------------------------------------------- an inventory count from the browser
+    @Test fun countRun() = runTest {
+        val r = Rig(this, MemoryLinkshellStore(LinkshellData(link = link())))
+        val ct = CountLink(r.client)
+        r.client.wake(); runCurrent()
+        val ws = r.sockets.single(); ws.l.onOpen(); runCurrent()
+        ws.l.onMessage("""{"t":"hello","peer":true,"seen":null}"""); runCurrent()
+        // Lay of the Land in two parts (part 0 carries the totals and the unexpected scans), arriving out of order
+        ws.l.onMessage(fromPc("ct-land-1", "counts.land", """{"run":"c1","v":1,"count":"UBF-000001","store":"900","part":1,"parts":2,"items":[["100002","Test Battery B","Batteries",["B1","B2"],"11"]]}""")); runCurrent()
+        assertNull(ct.land.value)
+        ws.l.onMessage(fromPc("ct-land-0", "counts.land", """{"run":"c1","v":1,"count":"UBF-000001","store":"900","stats":[5,3,2,1],"odd":[["ZZ9","unknownitem"]],"part":0,"parts":2,"items":[["100001","Test Screen A","Screens",["S1","S2","S3"],"100"]]}""")); runCurrent()
+        val land = ct.land.value!!
+        assertEquals(listOf("100001", "100002"), land.items.map { it.itemId })
+        assertEquals(listOf("S2", "S3"), land.items[0].missing)
+        assertEquals(5, land.expected); assertEquals(1, land.unexpected); assertEquals("unknownitem", land.odd.single().bucket)
+        ct.join(land)
+        val vm = CountViewModel(ct); runCurrent()
+        // a scan shows its item's set at once and goes to the PC once (camera repeats ignored)
+        ws.sent.clear()
+        vm.onCode("100001-S2"); vm.onCode("100001-S2"); runCurrent()
+        val f = ws.frames().single()
+        assertEquals("counts.scan", f.s("kind"))
+        assertEquals("""{"run":"c1","code":"100001-S2"}""", LinkshellCrypto.open(phoneKey(), linkId, "phone", f.s("id"), "counts.scan", f.s("iv"), f.s("ct")))
+        var ui = vm.state.value as CtUi.Scanning
+        assertEquals("100001", ui.set!!.item.itemId)
+        assertEquals(1, ui.set!!.current)
+        assertEquals(CtScanState.Sending, ui.scans.single().state)
+        // counted: marked in the set before the next Lay of the Land
+        ws.l.onMessage(fromPc("ct-res-1", "counts.result", """{"run":"c1","code":"100001-S2","state":"counted","itemId":"100001"}""")); runCurrent()
+        ui = vm.state.value as CtUi.Scanning
+        assertEquals(CtScanState.Counted, ui.scans.single().state)
+        assertEquals(listOf(true, true, false), ui.set!!.item.counted)
+        // an expected serial already counted isn't sent; its set shows
+        ws.sent.clear()
+        vm.onCode("B1"); runCurrent()
+        assertTrue(ws.frames().isEmpty())
+        assertEquals("100002", (vm.state.value as CtUi.Scanning).set!!.item.itemId)
+        // unexpected, in Portal's words; failed with the PC's reason
+        vm.onCode("ZZ8"); runCurrent()
+        ws.l.onMessage(fromPc("ct-res-2", "counts.result", """{"run":"c1","code":"ZZ8","state":"unexpected","bucket":"unknownitem"}""")); runCurrent()
+        assertEquals("Not in stock for this store", (vm.state.value as CtUi.Scanning).scans.first().note)
+        vm.onCode("S3"); runCurrent()
+        ws.l.onMessage(fromPc("ct-res-3", "counts.result", """{"run":"c1","code":"S3","state":"failed","message":"Portal's scan box isn't showing"}""")); runCurrent()
+        assertEquals(CtScanState.Failed, (vm.state.value as CtUi.Scanning).scans.first().state)
+        // a newer Lay of the Land replaces it; an older one arriving late doesn't
+        ws.l.onMessage(fromPc("ct-land-2", "counts.land", """{"run":"c1","v":3,"count":"UBF-000001","store":"900","stats":[5,4,1,2],"odd":[],"part":0,"parts":1,"items":[["100001","Test Screen A","Screens",["S1","S2","S3"],"110"]]}""")); runCurrent()
+        ws.l.onMessage(fromPc("ct-land-3", "counts.land", """{"run":"c1","v":2,"count":"UBF-000001","store":"900","stats":[5,3,2,2],"odd":[],"part":0,"parts":1,"items":[]}""")); runCurrent()
+        assertEquals(4, ct.land.value!!.scanned)
+        assertEquals(4, (vm.state.value as CtUi.Scanning).land.scanned)
+        // Retrace labels; stopped on the PC
+        assertEquals("100001-S2", Counts.label("100001", "S2"))
+        assertEquals("100001-S2", Counts.label("100001", "100001-S2"))
+        assertEquals("ZZ9", Counts.label(null, "ZZ9"))
+        assertTrue(Counts.same("100001-s2", "S2")); assertTrue(!Counts.same("S2", "S22"))
+        ws.l.onMessage(fromPc("ct-end-1", "counts.end", """{"run":"c1"}""")); runCurrent()
+        assertNull(ct.land.value)
+        assertEquals(CtUi.None(stopped = true), vm.state.value)
     }
 
     // ---------------------------------------------------------------- a morning check list from the browser

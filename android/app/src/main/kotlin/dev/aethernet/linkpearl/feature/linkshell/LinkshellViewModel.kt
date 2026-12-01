@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.aethernet.linkpearl.feature.buybacks.BbRun
 import dev.aethernet.linkpearl.feature.buybacks.BuybackLink
+import dev.aethernet.linkpearl.feature.counts.CountLink
+import dev.aethernet.linkpearl.feature.counts.CtLand
 import dev.aethernet.linkpearl.core.nav.Routes
 import dev.aethernet.linkpearl.feature.pullbacks.PcRun
 import dev.aethernet.linkpearl.feature.pullbacks.PullbackLink
@@ -21,15 +23,18 @@ sealed interface LsUi {
     data class Scan(val busy: Boolean = false, val error: String? = null) : LsUi
     /** Scanned: the browser and the check code, until Link is pressed there. */
     data class Check(val pcName: String, val store: Int, val code: String) : LsUi
-    /** [peer]: the browser is connected. [offer] / [buybacks]: a Pullbacks or buyback run it sent ("Scan with phone"). */
-    data class Linked(val pcName: String, val store: Int, val peer: Boolean, val seen: String?, val offer: PcRun?, val error: String? = null, val buybacks: BbRun? = null) : LsUi
+    /** [peer]: the browser is connected. [offer] / [buybacks] / [count]: a Pullbacks run, buyback run or inventory count it sent ("Scan with phone"). */
+    data class Linked(val pcName: String, val store: Int, val peer: Boolean, val seen: String?, val offer: PcRun?, val error: String? = null, val buybacks: BbRun? = null, val count: CtLand? = null) : LsUi
 }
+
+private data class Offers(val s: LsState, val offer: PcRun?, val bb: BbRun?, val ct: CtLand?)
 
 class LinkshellViewModel(
     private val client: LinkshellClient,
     private val repo: LinkshellRepository,
     private val pullbacks: PullbackLink?,
     private val buybacks: BuybackLink? = null,
+    private val counts: CountLink? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val pollMs: Long = 2_000L,
     private val pairMs: Long = 5 * 60_000L,
@@ -42,9 +47,9 @@ class LinkshellViewModel(
     init {
         client.wake()
         viewModelScope.launch {
-            combine(client.state, pullbacks?.offer ?: MutableStateFlow(null), buybacks?.offer ?: MutableStateFlow(null)) { s, offer, bb -> Triple(s, offer, bb) }.collect { (s, offer, bb) ->
+            combine(client.state, pullbacks?.offer ?: MutableStateFlow(null), buybacks?.offer ?: MutableStateFlow(null), counts?.land ?: MutableStateFlow(null)) { s, offer, bb, ct -> Offers(s, offer, bb, ct) }.collect { (s, offer, bb, ct) ->
                 val l = s.link
-                if (l != null) { waiting?.cancel(); _state.value = LsUi.Linked(l.pcName, l.store, s.peer, s.seen, offer, linkedError, bb) }
+                if (l != null) { waiting?.cancel(); _state.value = LsUi.Linked(l.pcName, l.store, s.peer, s.seen, offer, linkedError, bb, ct) }
                 else if (_state.value is LsUi.Linked) _state.value = LsUi.Scan()
             }
         }
@@ -92,9 +97,10 @@ class LinkshellViewModel(
         }
     }
 
-    /** Join the browser's run (buybacks first, else Pullbacks); returns the route to open, or null. */
+    /** Join the browser's run (a count first, then buybacks, else Pullbacks); returns the route to open, or null. */
     fun join(): String? {
         val l = _state.value as? LsUi.Linked ?: return null
+        l.count?.let { ct -> counts?.join(ct) ?: return null; return Routes.COUNTS }
         l.buybacks?.let { bb -> buybacks?.join(bb) ?: return null; return Routes.BUYBACKS }
         val offer = l.offer ?: return null
         pullbacks?.join(offer) ?: return null

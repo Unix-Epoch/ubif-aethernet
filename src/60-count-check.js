@@ -14,6 +14,21 @@
   scanned items need their serial lists: an item with no scans is missing
   everything, and a fully scanned one is missing nothing. (Checked against a
   full serial-by-serial comparison on UBF-013049: identical, 408 missing.)
+
+  Scan with phone (Linkshell, src/67-linkshell.js; shows only where a phone is linked): the phone scans and this page types each
+  code into Portal's own scan box and presses Enter, so Portal saves it as it does a handheld scanner's (POST
+  boh/counts/<id>/itemSerial; its body isn't captured, so Aethernet never makes that call itself). The scan box is a GUESS at
+  Portal's page, not yet checked on a live count: a visible text box named for scanning, else the page field used last, else the
+  page's only visible text box; with none, the scan fails on the phone. Where a scan landed comes from the next update here:
+  counted (an expected serial now scanned), unexpected (newly in one of Portal's buckets), or failed when neither shows in 12 s.
+  Messages (sealed):
+    PC → phone  counts.land    { run, v, count, store, stats: [expected, scanned, missing, unexpected], odd?, part, parts, items }
+                               items: [[itemId, name, group, [serial, …], counted]]  counted: '1' / '0' per serial, in order
+                               odd (part 0 only): [[serial, bucket], …] the unexpected scans, at most 300
+                counts.result  { run, code, state: counted | unexpected | failed, itemId?, bucket?, message? }
+                counts.end     { run }
+    phone → PC  counts.scan    { run, code }
+                counts.join    { run }   Lay of the Land again
 */
 AE.shard({
   id: 'countCheck',
@@ -84,6 +99,12 @@ AE.shard({
       #${PANEL_ID} .serials button { border:1px solid var(--aui-outline-soft, #eeedf1); border-radius:6px; padding:2px 6px; background:var(--aui-surface-variant, #faf9fc);
         color:var(--aui-on-surface, #1a1c1e); font:12px ui-monospace, SFMono-Regular, Menlo, monospace; cursor:copy; }
       #${PANEL_ID} .serials button:hover { border-color:var(--aui-primary, #8223d2); }
+      #${PANEL_ID} .sg-tint { border-color:var(--aui-primary-soft, #faecff); background:var(--aui-primary-soft, #faecff); color:var(--aui-primary, #8223d2); }
+      #${PANEL_ID} .phone { display:flex; align-items:center; gap:8px; margin-bottom:10px; font-size:13px; color:var(--aui-on-surface-soft, #5d5e61); }
+      #${PANEL_ID} .phone b { color:var(--aui-on-surface, #1a1c1e); }
+      #${PANEL_ID} .phone .chip { height:24px; padding:0 10px; border-radius:12px; font-size:12px; font-weight:700; display:inline-flex; align-items:center;
+        background:var(--aui-status-success-soft, #c5ffc8); color:var(--aui-status-success, #136d31); }
+      #${PANEL_ID} .phone .chip.off { background:var(--aui-neutral-soft, #f1f0f4); color:var(--aui-on-neutral-soft, #2f3033); }
       #${PANEL_ID} .foot { font-size:12px; color:var(--aui-on-surface-soft, #5d5e61); padding-top:6px; }
     `));
 
@@ -158,6 +179,7 @@ AE.shard({
           const was = new Map((before ? before.missing : []).map((m) => [m.itemId, m.missing.length]));
           data.changed = before ? new Set(data.missing.filter((m) => was.get(m.itemId) !== m.missing.length).map((m) => m.itemId).concat([...was.keys()].filter((k) => !data.missing.some((m) => m.itemId === k)))) : new Set();
           state = { id, status: 'ready', data, at: Date.now(), fullAt: cache.fullAt };
+          if (phone.run) { settle(); sendLand(); }
         } catch (e) {
           if (loadingFor !== id) return;
           if (!quiet) state = { id, status: 'error', error: e.message || String(e), at: Date.now() };
@@ -171,17 +193,155 @@ AE.shard({
     // Every scan saves through POST boh/counts/<id>/itemSerial. Portal keeps its
     // own fetch, so watch the browser's network log, and update shortly after
     // (scans come in bursts).
-    let scanTimer = null;
+    let scanTimer = null, savedAt = 0;
     try {
       new PerformanceObserver((list) => {
         const id = countId();
         if (!id || !state || state.status === 'loading') return;
         const re = new RegExp('/api/boh/counts/' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/itemSerial(?:[?#]|$)');
         if (!list.getEntries().some((e) => re.test(e.name))) return;
+        savedAt = Date.now();
         clearTimeout(scanTimer);
         scanTimer = setTimeout(() => load(id, true), 700);
       }).observe({ type: 'resource', buffered: false });
     } catch (_) { /* no PerformanceObserver: the 2-minute refresh still runs */ }
+
+
+    // ---------- Scan with phone (the messages are listed at the top) ----------
+    const link = () => (AE.linkshell && AE.settings.crystals.linkshell !== false && AE.linkshell.linked() ? AE.linkshell : null);
+    const phone = { run: null, count: null, store: '', v: 0, sentAt: 0, dirty: false, unhold: null, scans: 0, last: null, pending: [], findBox: () => scanBox() };
+    const SETTLE_MS = 12000, ODD_MAX = 300;
+    let phoneChain = Promise.resolve();
+    const norm = (x) => String(x == null ? '' : x).trim().toUpperCase();
+    // A scanned code and a serial of Portal's: the same, or one is the other with the item number in front ("<item>-<serial>").
+    const same = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === b || a.endsWith('-' + b) || b.endsWith('-' + a)); };
+    const linesOf = () => (cache && state && cache.id === state.id && cache.exp && cache.exp.Lines) || [];
+
+    // Every expected serial, by item, with which are counted: what the phone's sets and its Lay of the Land show.
+    function landRows() {
+      const miss = new Map(state.data.missing.map((m) => [m.itemId, new Set(m.missing)]));
+      return linesOf().map((l) => {
+        const m = miss.get(String(l.ItemId)), ss = (l.SerialNumbers || []).map(String);
+        return [String(l.ItemId), l.ItemName || '', l.ItemGroup || '', ss, ss.map((x) => (m && m.has(x) ? '0' : '1')).join('')];
+      });
+    }
+    // force: send even if the phone is away (it waits on the relay); otherwise only the newest, once the phone is connected.
+    function sendLand(force, wake) {
+      const L = link();
+      if (!L || !phone.run || !state || state.status !== 'ready' || state.id !== phone.count) return;
+      if (!force && phone.sentAt === state.at) return;
+      if (!force && !L.state().peer) { phone.dirty = true; return; }
+      const d = state.data;
+      phone.sentAt = state.at; phone.dirty = false; phone.v++;
+      const odd = d.unexpected.slice(0, ODD_MAX).map((u) => [u.serial, u.bucket]);
+      const base = (p) => Object.assign({ run: phone.run, v: phone.v, count: phone.count, store: phone.store,
+        stats: [d.expected, d.scanned, d.missingCount, d.unexpected.length] }, p === 0 ? { odd } : {});
+      L.sendParts('counts.land', base, landRows(), { size: 60, wake });
+    }
+    function phoneStart() {
+      const id = countId(), L = link();
+      if (!id || !L || phone.run || !state || state.status !== 'ready' || state.id !== id) return;
+      AE.track('countCheck:phone');
+      Object.assign(phone, { run: [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, '0')).join(''),
+        count: id, store: String((L.linked() || {}).store || ''), sentAt: 0, dirty: false, scans: 0, last: null, pending: [] });
+      // The run lives in this tab: other tabs leave the Linkshell socket alone until it ends.
+      phone.unhold = L.hold(() => { phone.unhold = null; phone.run = null; renderPanelIfOpen(); });
+      sendLand(true, true);
+      renderPanelIfOpen();
+    }
+    function phoneEnd() {
+      if (!phone.run) return;
+      const L = link();
+      if (L) L.send('counts.end', { run: phone.run });
+      phone.run = null; phone.pending = [];
+      if (phone.unhold) { phone.unhold(); phone.unhold = null; }
+      renderPanelIfOpen();
+    }
+    function renderPanelIfOpen() { if (document.getElementById(PANEL_ID)) renderPanel(); }
+
+    // Where a code stands in the latest update: its item (an expected serial), whether that serial is counted, and how often it
+    // is among the unexpected scans (with the bucket of the last).
+    function where(code) {
+      const out = { itemId: null, counted: false, odd: 0, bucket: null };
+      if (!state || state.status !== 'ready') return out;
+      for (const l of linesOf()) {
+        const s = (l.SerialNumbers || []).find((x) => same(code, x));
+        if (s == null) continue;
+        out.itemId = String(l.ItemId);
+        const m = state.data.missing.find((x) => x.itemId === out.itemId);
+        out.counted = !(m && m.missing.includes(String(s)));
+        break;
+      }
+      for (const u of state.data.unexpected) if (same(code, u.serial)) { out.odd++; out.bucket = u.bucket; }
+      return out;
+    }
+    function result(code, st, extra) {
+      const L = link();
+      if (L && phone.run) L.send('counts.result', Object.assign({ run: phone.run, code, state: st }, extra || {}));
+      if (st !== 'failed') { phone.scans++; phone.last = { code, st }; }
+      renderPanelIfOpen();
+    }
+    // Answers each scan still waiting, from the latest update.
+    function settle() {
+      if (!phone.run || !phone.pending.length) return;
+      const now = Date.now(), keep = [];
+      for (const p of phone.pending) {
+        const w = where(p.code);
+        if (w.odd > p.before.odd) result(p.code, 'unexpected', { bucket: w.bucket });
+        else if (w.counted && !p.before.counted) result(p.code, 'counted', { itemId: w.itemId });
+        else if (now - p.at < SETTLE_MS) keep.push(p);
+        else if (p.before.counted) result(p.code, 'unexpected', { bucket: 'duplicate', itemId: w.itemId });
+        else result(p.code, 'failed', { message: "Portal didn't save it" });
+      }
+      phone.pending = keep;
+    }
+    // Portal's scan box (see the top). Never one of ours.
+    function scanBox() {
+      const ok = (el) => el && el.isConnected && el.tagName === 'INPUT' && /^(text|search|)$/i.test(el.getAttribute('type') || '')
+        && !el.disabled && !el.readOnly && el.offsetParent !== null && !el.closest(OURS);
+      const all = [...document.querySelectorAll('input')].filter(ok);
+      return all.find((el) => /scan|serial|barcode/i.test([el.placeholder, el.name, el.id, el.getAttribute('aria-label')].join(' ')))
+        || (ok(lastPageField) ? lastPageField : null) || (all.length === 1 ? all[0] : null);
+    }
+    // As a scanner does: the code, then Enter. A box in a form that Portal didn't save from Enter is submitted instead.
+    async function typeInto(box, code) {
+      const t0 = Date.now();
+      box.focus({ preventScroll: true });
+      // The input's own value setter (Portal's React tracks the property), as Master's Mend's scan does.
+      const set = (Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value') || {}).set;
+      if (set) set.call(box, code); else box.value = code;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: type === 'keypress' ? 13 : 0, bubbles: true, cancelable: true }));
+      }
+      await AE.sleep(1500);
+      if (savedAt < t0 && box.isConnected && box.form && norm(box.value) === norm(code)) { try { box.form.requestSubmit(); } catch (_) {} }
+    }
+    async function phoneScan(b) {
+      if (!phone.run || !b || b.run !== phone.run) return;
+      const code = String(b.code || '').trim();
+      if (!code || code.length > 80) return result(code.slice(0, 80), 'failed', { message: 'Not a serial' });
+      // Nothing is typed into a page Aethernet has stopped on, or one Portal has moved to another store.
+      const why = await AE.linkshell.paused();
+      if (!phone.run) return; // ended while that was asked
+      if (why) return result(code, 'failed', { message: why });
+      const m = location.pathname.match(PATH_RE);
+      if (!m || decodeURIComponent(m[1]) !== phone.count) return result(code, 'failed', { message: "The count isn't open on the PC" });
+      if (m[2] !== 'edit') return result(code, 'failed', { message: "The count isn't open for scanning" });
+      const box = phone.findBox();
+      if (!box) return result(code, 'failed', { message: "Portal's scan box isn't showing" });
+      phone.pending.push({ code, before: where(code), at: Date.now() });
+      await typeInto(box, code);
+      const id = phone.count;
+      setTimeout(() => { if (phone.pending.some((p) => p.code === code)) load(id, true); }, 4000);
+      setTimeout(() => { if (phone.run && state && state.id === id) settle(); }, SETTLE_MS + 100);
+    }
+    if (AE.linkshell) {
+      AE.linkshell.on('counts.scan', (b) => { phoneChain = phoneChain.then(() => phoneScan(b)).catch(() => {}); return phoneChain; });
+      AE.linkshell.on('counts.join', (b) => { if (phone.run && b && b.run === phone.run) sendLand(true); });
+      AE.linkshell.onState((st) => { if (st.peer && phone.dirty) sendLand(); });
+    }
+    this._test = { phone, load, phoneStart, phoneEnd, same, state: () => state }; // for test-client/count-scan.mjs
 
     function render() {
       const id = countId();
@@ -257,6 +417,9 @@ AE.shard({
       const focused = document.activeElement && p.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
       const head = h('div', { class: 'head ae-head' }, h('span', { html: AE.actionIcon('countCheck', 26) }),
         h('b', null, 'Lay of the Land ', h('span', { class: 'sub' }, id + (s.at ? ' · updated ' + new Date(s.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''))),
+        link() && s.status === 'ready' ? (phone.run
+          ? h('button', { type: 'button', class: 'sg-btn', style: 'height:30px;font-size:13px', onclick: phoneEnd }, 'Stop')
+          : h('button', { type: 'button', class: 'sg-btn sg-tint', style: 'height:30px;font-size:13px', onclick: phoneStart }, 'Scan with phone')) : null,
         h('button', { type: 'button', class: 'sg-btn', style: 'height:30px;font-size:13px', onclick: () => load(id, false, true) }, 'Refresh'),
         h('button', { type: 'button', class: 'sg-x', title: 'Close', onclick: () => { giveBackFocus(); p.remove(); } }, '✕'));
       if (s.status !== 'ready') {
@@ -321,7 +484,11 @@ AE.shard({
           : [h('div', { class: 'sg-soft', style: 'padding:10px 0' }, d.unexpected.length ? 'Nothing matches.' : 'No unexpected scans.')];
       }
       const listEl = h('div', { class: 'list' }, list);
-      p.replaceChildren(head,
+      const peer = phone.run && link() ? link().state().peer : false;
+      const phoneLine = phone.run ? h('div', { class: 'phone' }, h('span', { class: 'chip' + (peer ? '' : ' off') }, 'Phone'),
+        h('b', null, phone.scans.toLocaleString() + ' scanned'),
+        phone.last ? '· ' + phone.last.code + ' ' + (phone.last.st === 'counted' ? 'counted' : 'unexpected') : null) : null;
+      p.replaceChildren(head, phoneLine,
         h('div', { class: 'stats' }, stat('Expected', d.expected), stat('Scanned', d.scanned), stat('Missing', d.missingCount, d.missingCount > 0), stat('Unexpected', d.unexpected.length, d.unexpected.length > 0)),
         h('div', { class: 'tabs' }, tabBtn('missing', 'Missing', d.missingCount), tabBtn('unexpected', 'Unexpected', d.unexpected.length)),
         h('div', { class: 'tools' }, search,
@@ -373,6 +540,7 @@ AE.shard({
     });
     AE.every(1000, () => {
       const id = countId();
+      if (phone.run && id !== phone.count) phoneEnd();
       if (!id) { if (state) { state = null; loadingFor = null; render(); } return; }
       if (!state || state.id !== id) { if (loadingFor !== id) load(id); }
       else if (state.status === 'ready' && Date.now() - (state.fullAt || state.at) > FULL_MS && !document.hidden) { state.fullAt = Date.now(); load(id, true, true); }

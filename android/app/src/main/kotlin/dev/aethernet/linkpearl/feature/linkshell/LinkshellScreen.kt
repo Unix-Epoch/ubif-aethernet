@@ -107,6 +107,13 @@ fun LinkshellScreen(
                             ProgressBar(run.added.toFloat() / run.total.coerceAtLeast(1), c.acc, Modifier.fillMaxWidth().padding(top = 10.dp))
                         }
                     }
+                    state.count?.let { land ->
+                        LpHeroCard(shineKey = land.run) {
+                            Text("Count ${land.count}", style = LpType.Label, color = c.soft)
+                            Text("${Fmt.count(land.scanned)} / ${Fmt.count(land.expected)}", style = LpType.BigCompact, color = c.fg, modifier = Modifier.padding(top = 6.dp))
+                            ProgressBar(land.scanned.toFloat() / land.expected.coerceAtLeast(1), c.acc, Modifier.fillMaxWidth().padding(top = 10.dp))
+                        }
+                    }
                     state.error?.let { Line(it) }
                 }
             }
@@ -117,7 +124,7 @@ fun LinkshellScreen(
                 is LsUi.Check -> OutlineButton("Cancel", null, actions.onCancel, Modifier.fillMaxWidth())
                 is LsUi.Linked -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlineButton("Unlink", null, actions.onUnlink, Modifier.weight(1f))
-                    if (state.offer != null || state.buybacks != null) PillButton("Join", actions.onJoin, Modifier.weight(1f))
+                    if (state.offer != null || state.buybacks != null || state.count != null) PillButton("Join", actions.onJoin, Modifier.weight(1f))
                 }
             }
         }
