@@ -26,7 +26,7 @@ class HomeModelsTest {
         assertNull(d.splh.today) // "today's sales per labor hour is a dash until labor hours are uploaded"
         assertNull(d.cleaning.rate)
         assertEquals(listOf(160, 180), d.splh.target)
-        assertEquals("Sandbox Store #999999", d.stores[0].label)
+        assertEquals("Sandbox #999999", d.stores[0].label)
         assertEquals("#326", d.stores[1].label)
         assertNull(d.behind)
         assertNull(d.byStore)
