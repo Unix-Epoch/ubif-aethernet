@@ -15,12 +15,13 @@
   everything, and a fully scanned one is missing nothing. (Checked against a
   full serial-by-serial comparison on UBF-013049: identical, 408 missing.)
 
-  Scan with phone (Linkshell, src/67-linkshell.js; shows only where a phone is linked): the phone scans and this page types each
-  code into Portal's own scan box and presses Enter, so Portal saves it as it does a handheld scanner's (POST
-  boh/counts/<id>/itemSerial; its body isn't captured, so Aethernet never makes that call itself). The scan box is a GUESS at
-  Portal's page, not yet checked on a live count: a visible text box named for scanning, else the page field used last, else the
-  page's only visible text box; with none, the scan fails on the phone. Where a scan landed comes from the next update here:
-  counted (an expected serial now scanned), unexpected (newly in one of Portal's buckets), or failed when neither shows in 12 s.
+  Scan with phone (Linkshell, src/67-linkshell.js; shows only where a phone is linked): the count page has no scan box. Portal's
+  scanner detection turns a handheld's keystrokes into a window "scanDetected" event (detail { scan }), and the count page
+  listens for it (useListenScanDetected in Portal's boh bundle; read Dec 1, 2026), queues the scan and saves it with POST
+  boh/counts/<id>/itemSerial. So each phone scan is announced the same way, from the page (AE.portal 'scan'), and Portal does
+  the rest exactly as for a handheld; Aethernet never calls itemSerial itself (its body isn't captured). Portal wants the label
+  as printed, <item>-<serial>. Where a scan landed comes from the next update here: counted (an expected serial now scanned),
+  unexpected (newly in one of Portal's buckets), or failed when neither shows in 12 s.
   Messages (sealed):
     PC → phone  counts.land    { run, v, count, store, stats: [expected, scanned, missing, unexpected], odd?, part, parts, items }
                                items: [[itemId, name, group, [serial, …], counted]]  counted: '1' / '0' per serial, in order
@@ -193,14 +194,13 @@ AE.shard({
     // Every scan saves through POST boh/counts/<id>/itemSerial. Portal keeps its
     // own fetch, so watch the browser's network log, and update shortly after
     // (scans come in bursts).
-    let scanTimer = null, savedAt = 0;
+    let scanTimer = null;
     try {
       new PerformanceObserver((list) => {
         const id = countId();
         if (!id || !state || state.status === 'loading') return;
         const re = new RegExp('/api/boh/counts/' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/itemSerial(?:[?#]|$)');
         if (!list.getEntries().some((e) => re.test(e.name))) return;
-        savedAt = Date.now();
         clearTimeout(scanTimer);
         scanTimer = setTimeout(() => load(id, true), 700);
       }).observe({ type: 'resource', buffered: false });
@@ -209,7 +209,7 @@ AE.shard({
 
     // ---------- Scan with phone (the messages are listed at the top) ----------
     const link = () => (AE.linkshell && AE.settings.crystals.linkshell !== false && AE.linkshell.linked() ? AE.linkshell : null);
-    const phone = { run: null, count: null, store: '', v: 0, sentAt: 0, dirty: false, unhold: null, scans: 0, last: null, pending: [], findBox: () => scanBox() };
+    const phone = { run: null, count: null, store: '', v: 0, sentAt: 0, dirty: false, unhold: null, scans: 0, last: null, pending: [], announce: (code) => AE.portal('scan', { scan: code }) };
     const SETTLE_MS = 12000, ODD_MAX = 300;
     let phoneChain = Promise.resolve();
     const norm = (x) => String(x == null ? '' : x).trim().toUpperCase();
@@ -295,28 +295,8 @@ AE.shard({
       }
       phone.pending = keep;
     }
-    // Portal's scan box (see the top). Never one of ours.
-    function scanBox() {
-      const ok = (el) => el && el.isConnected && el.tagName === 'INPUT' && /^(text|search|)$/i.test(el.getAttribute('type') || '')
-        && !el.disabled && !el.readOnly && el.offsetParent !== null && !el.closest(OURS);
-      const all = [...document.querySelectorAll('input')].filter(ok);
-      return all.find((el) => /scan|serial|barcode/i.test([el.placeholder, el.name, el.id, el.getAttribute('aria-label')].join(' ')))
-        || (ok(lastPageField) ? lastPageField : null) || (all.length === 1 ? all[0] : null);
-    }
-    // As a scanner does: the code, then Enter. A box in a form that Portal didn't save from Enter is submitted instead.
-    async function typeInto(box, code) {
-      const t0 = Date.now();
-      box.focus({ preventScroll: true });
-      // The input's own value setter (Portal's React tracks the property), as Master's Mend's scan does.
-      const set = (Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value') || {}).set;
-      if (set) set.call(box, code); else box.value = code;
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-      for (const type of ['keydown', 'keypress', 'keyup']) {
-        box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: type === 'keypress' ? 13 : 0, bubbles: true, cancelable: true }));
-      }
-      await AE.sleep(1500);
-      if (savedAt < t0 && box.isConnected && box.form && norm(box.value) === norm(code)) { try { box.form.requestSubmit(); } catch (_) {} }
-    }
+    // A scan, announced as Portal's scanner detection does (see the top).
+    const announce = (code) => phone.announce(code);
     async function phoneScan(b) {
       if (!phone.run || !b || b.run !== phone.run) return;
       const code = String(b.code || '').trim();
@@ -328,10 +308,10 @@ AE.shard({
       const m = location.pathname.match(PATH_RE);
       if (!m || decodeURIComponent(m[1]) !== phone.count) return result(code, 'failed', { message: "The count isn't open on the PC" });
       if (m[2] !== 'edit') return result(code, 'failed', { message: "The count isn't open for scanning" });
-      const box = phone.findBox();
-      if (!box) return result(code, 'failed', { message: "Portal's scan box isn't showing" });
       phone.pending.push({ code, before: where(code), at: Date.now() });
-      await typeInto(box, code);
+      const r = announce(code);
+      if (!r || r.error) { phone.pending = phone.pending.filter((p) => p.code !== code); return result(code, 'failed', { message: "Portal didn't take it" }); }
+      await AE.sleep(300); // one at a time, as a handheld's
       const id = phone.count;
       setTimeout(() => { if (phone.pending.some((p) => p.code === code)) load(id, true); }, 4000);
       setTimeout(() => { if (phone.run && state && state.id === id) settle(); }, SETTLE_MS + 100);

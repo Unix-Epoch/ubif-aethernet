@@ -349,6 +349,7 @@ const AE = (() => {
       - status { endpoint }     → how the newest request of an endpoint went
                                   (status, error, hasData), or found: false
       - dispatch { slice, action } → the action, to the stores that have `slice`
+      - scan { scan }           → a scan, as Portal's scanner detection announces one
   */
   const BRIDGE_EVENT = 'aethernet:portal';
   function bridgeHook() {
@@ -451,6 +452,12 @@ const AE = (() => {
       '      if (!best) return { found: false, stores: stores().length };',
       '      var err = best.error ? JSON.stringify(best.error).slice(0, 300) : null;',
       '      return { found: true, status: best.status, error: err, hasData: best.data !== undefined, started: best.startedTimeStamp || null, done: best.fulfilledTimeStamp || null };',
+      '    },',
+      // A scan, as Portal's own scanner detection announces one (window "scanDetected", detail { scan }; @ubif/util-store
+      // dispatchScanDetected): pages that take scans (an inventory count, a cart) listen for it. Made here so the page owns it.
+      '    scan: function (a) {',
+      '      window.dispatchEvent(new CustomEvent("scanDetected", { detail: { scan: String(a.scan) } }));',
+      '      return { ok: true };',
       '    },',
       '    dispatch: function (a) {',
       '      var n = 0;',

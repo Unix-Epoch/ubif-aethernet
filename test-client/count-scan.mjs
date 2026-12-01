@@ -1,5 +1,5 @@
 // Lay of the Land (src/60-count-check.js): Scan with phone. What goes to the phone (counts.land, counts.result, counts.end), and how
-// a phone's scan is typed into Portal's scan box and answered from the next update. Linkshell is a stand-in; Portal's count reads
+// a phone's scan is announced to Portal (its "scanDetected" event, AE.portal 'scan') and answered from the next update. Linkshell is a stand-in; Portal's count reads
 // are stubbed with the keys the shard already reads in production. Fake data only.
 // node test-client/count-scan.mjs
 import strict from 'assert/strict';
@@ -70,25 +70,23 @@ function linkshell() {
   return L;
 }
 
-// Portal's scan box: remembers what was typed and hands each Enter to Portal.
-function scanBox(p) {
-  const box = { value: '', typed: [], isConnected: true, form: null, focus() {},
-    dispatchEvent(e) { if (e.type === 'keydown' && e.key === 'Enter') { box.typed.push(box.value); p.scan(box.value); box.value = ''; } return true; } };
+// Portal's scanner detection: each announced scan goes to Portal (unless the bridge isn't there).
+function announcer(p, down) {
+  const box = { typed: [] };
+  box.fn = (code) => { if (down) return { error: 'no answer' }; box.typed.push(code); p.scan(code); return { ok: true }; };
   return box;
 }
 
 async function setup(opts = {}) {
   const p = portal();
   const env = load(['00-core.js', '60-count-check.js'], { timers: 'fake', pathname: opts.pathname || '/boh/inventory/counts/' + COUNT + '/edit', fetch: (url) => p.fetch(url) });
-  env.ctx.KeyboardEvent = class { constructor(type, init) { Object.assign(this, init, { type }); } };
-  env.ctx.Event = class { constructor(type) { this.type = type; } };
   const L = linkshell();
   env.AE.linkshell = L;
   const s = env.AE.shards.find((x) => x.id === 'countCheck');
   s.run();
   const T = s._test;
-  const box = scanBox(p);
-  T.phone.findBox = opts.noBox ? () => null : () => box;
+  const box = announcer(p, opts.noBridge);
+  T.phone.announce = box.fn;
   await T.load(COUNT);
   await env.settle();
   assert.equal(T.state().status, 'ready', 'loaded');
@@ -111,7 +109,7 @@ await test('Scan with phone sends Lay of the Land: every expected serial by item
   assert.deepEqual(land.body.items, [['100001', 'Test Screen A', 'Screens', ['S1', 'S2', 'S3'], '100'], ['100002', 'Test Battery B', 'Batteries', ['B1', 'B2'], '11']]);
 });
 
-await test("a scan is typed into Portal's box and answered counted, with its item, once the update shows it", async () => {
+await test("a scan is announced to Portal and answered counted, with its item, once the update shows it", async () => {
   const { env, L, T, box, scan } = await setup();
   T.phoneStart();
   await scan('S2');
@@ -143,7 +141,7 @@ await test("a scan Portal files under a bucket is unexpected, with the bucket; a
   assert.deepEqual(kinds(L, 'counts.land').pop().body.odd, [['S1', 'duplicate'], ['ZZ9', 'unknownitem']]);
 });
 
-await test("nothing typed, and the phone told why: paused, no scan box, the count's review page", async () => {
+await test("nothing announced, and the phone told why: paused, no bridge, the count's review page", async () => {
   {
     const { L, T, box, scan } = await setup();
     T.phoneStart(); L.why = 'Aethernet is paused on the PC';
@@ -152,10 +150,11 @@ await test("nothing typed, and the phone told why: paused, no scan box, the coun
     assert.deepEqual(results(L).map((r) => [r.state, r.message]), [['failed', 'Aethernet is paused on the PC']]);
   }
   {
-    const { L, T, scan } = await setup({ noBox: true });
+    const { L, T, scan } = await setup({ noBridge: true });
     T.phoneStart();
     await scan('S2');
-    assert.deepEqual(results(L).map((r) => [r.state, r.message]), [['failed', "Portal's scan box isn't showing"]]);
+    assert.deepEqual(results(L).map((r) => [r.state, r.message]), [['failed', "Portal didn't take it"]]);
+    assert.deepEqual(T.phone.pending, []);
   }
   {
     const { L, T, box, scan } = await setup({ pathname: '/boh/inventory/counts/' + COUNT + '/review' });
