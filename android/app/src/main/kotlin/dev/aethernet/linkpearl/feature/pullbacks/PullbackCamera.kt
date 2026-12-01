@@ -63,6 +63,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import dev.aethernet.linkpearl.core.design.Lp
 import dev.aethernet.linkpearl.core.design.LpShapes
@@ -84,12 +85,13 @@ val SERIAL_FORMATS = listOf(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Bar
 val QR_FORMATS = listOf(Barcode.FORMAT_QR_CODE)
 
 /**
- * Frames ML Kit reads: about 1600x1200 (4:3, like the preview). CameraX's own default is 640x480, too coarse for long, dense serial
- * labels (a 17-character Code 128 like 721265-0000001600 doesn't decode at 480 px across, and does from about 600 px across the label).
+ * Frames ML Kit reads (4:3, like the preview). CameraX's own default is 640x480, too coarse for long, dense serial labels: a
+ * 17-character Code 128 like 721265-0000001600 needs about 600 px across the label to decode. Labels get about 1920x1440, because at
+ * the phone's closest focus the label only fills part of the frame; QR, being square and coarse, keeps about 1600x1200.
  */
-private val ANALYSIS_RESOLUTION = ResolutionSelector.Builder()
+private fun analysisResolution(kind: ScanKind) = ResolutionSelector.Builder()
     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-    .setResolutionStrategy(ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+    .setResolutionStrategy(ResolutionStrategy(if (kind == ScanKind.Labels) Size(1920, 1440) else Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
     .build()
 
 /**
@@ -137,13 +139,24 @@ fun PullbackCamera(
         LifecycleCameraController(context).apply {
             setEnabledUseCases(if (onSnap != null) CameraController.IMAGE_ANALYSIS or CameraController.IMAGE_CAPTURE else CameraController.IMAGE_ANALYSIS)
             imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
-            imageAnalysisResolutionSelector = ANALYSIS_RESOLUTION
+            imageAnalysisResolutionSelector = analysisResolution(kind)
         }
     }
+    // Labels: when ML Kit sees a barcode too small to read, it asks to zoom in (never out), up to the camera's limit.
     val scanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder().setBarcodeFormats(formats.first(), *formats.drop(1).toIntArray()).build(),
+        val main = ContextCompat.getMainExecutor(context)
+        val options = BarcodeScannerOptions.Builder().setBarcodeFormats(formats.first(), *formats.drop(1).toIntArray())
+        if (kind == ScanKind.Labels) options.setZoomSuggestionOptions(
+            ZoomSuggestionOptions.Builder { ratio ->
+                main.execute {
+                    val now = controller.zoomState.value?.zoomRatio ?: 1f
+                    val max = controller.zoomState.value?.maxZoomRatio ?: ratio
+                    if (ratio > now) runCatching { controller.setZoomRatio(ratio.coerceAtMost(max)) }
+                }
+                true
+            }.setMaxSupportedZoomRatio(ScanTuning.ZOOM_MAX).build(),
         )
+        BarcodeScanning.getClient(options.build())
     }
     val feedback = remember { ScanFeedback(context) }
     val gate = remember { ScanGate({ tune }) }
