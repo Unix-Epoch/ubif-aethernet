@@ -35,8 +35,8 @@ android {
         applicationId = "dev.aethernet.linkpearl"
         minSdk = 31 // hardware-backed ECDH in the Android Keystore needs API 31
         targetSdk = 37
-        versionCode = 24
-        versionName = "1.2.19"
+        versionCode = 25
+        versionName = "1.2.20"
 
         // Server base URL and the public app key (one place: android/gradle.properties).
         fun prop(name: String) = providers.gradleProperty(name).get().replace("\\", "\\\\").replace("\"", "\\\"")
@@ -147,6 +147,8 @@ dependencies {
     implementation(libs.camerax.view)
     implementation(libs.camerax.mlkit.vision)
     implementation(libs.mlkit.barcode.scanning)
+    // Long, dense serial labels that ML Kit misses (native, arm64/armv7)
+    implementation(libs.zxing.cpp)
     // Push: Firebase Cloud Messaging (Linkshell wakes; feature/push)
     implementation(libs.firebase.messaging)
 

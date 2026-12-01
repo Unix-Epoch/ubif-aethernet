@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.google.mlkit.vision.barcode.common.Barcode
 import dev.aethernet.linkpearl.core.design.Lp
 import dev.aethernet.linkpearl.core.design.LpChip
 import dev.aethernet.linkpearl.core.design.Tone
@@ -42,13 +41,11 @@ class Snap(val photo: ImageBitmap?, val codes: List<SnapCode>) {
         /** The longest side of the photo kept for showing (the codes are read from the full photo). */
         private const val SHOWN = 1600
 
-        /** A captured frame, turned upright by [rotation], with the codes ML Kit read in it. */
-        fun of(raw: Bitmap, rotation: Int, found: (Bitmap) -> List<Barcode>): Snap {
+        /** A captured frame, turned upright by [rotation], with every code [readers] find in it (pixels), each once. */
+        fun of(raw: Bitmap, rotation: Int, vararg readers: (Bitmap) -> List<Pair<String, android.graphics.Rect>>): Snap {
             val upright = if (rotation == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
             val w = upright.width.toFloat(); val h = upright.height.toFloat()
-            val codes = found(upright).mapNotNull { b ->
-                val v = b.rawValue?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
-                val r = b.boundingBox ?: return@mapNotNull null
+            val codes = readers.flatMap { read -> runCatching { read(upright) }.getOrDefault(emptyList()) }.map { (v, r) ->
                 SnapCode(v, RectF(r.left / w, r.top / h, r.right / w, r.bottom / h))
             }.distinctBy { Pullbacks.norm(it.code) }
             val k = SHOWN / max(w, h)

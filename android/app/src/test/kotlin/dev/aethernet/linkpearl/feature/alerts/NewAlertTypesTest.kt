@@ -94,16 +94,16 @@ class NewAlertTypesTest {
         assertEquals("All stores · 8:00 AM", AlertText.meta(alertOf(Contract.digest), names))
         val single = alertOf(Contract.digest).let { it.copy(digest = it.digest!!.copy(stores = listOf(326))) }
         assertEquals("Lynnhaven #326 · 8:00 AM", AlertText.meta(single, names))
-        assertEquals("Sandbox Store #914 · 12:00 PM", AlertText.meta(alertOf(Contract.unlinked), names))
+        assertEquals("Sandbox #914 · 12:00 PM", AlertText.meta(alertOf(Contract.unlinked), names))
     }
 
     @Test fun detailFactsAreLabelledCounts() {
         assertEquals(
-            listOf("Sales orders" to "2", "Oldest" to "3 hours", "Longer than" to "1 hour", "Store" to "Sandbox Store #914"),
+            listOf("Sales orders" to "2", "Oldest" to "3 hours", "Longer than" to "1 hour", "Store" to "Sandbox #914"),
             AlertText.facts(alertOf(Contract.unlinked), names),
         )
         assertEquals(
-            listOf("Short of labels" to "3 of 40", "Missed items" to "2", "Quantity misses" to "1", "Stale labels" to "4", "Checked" to "Thu, Oct 15 11:55 AM", "Store" to "Sandbox Store #914"),
+            listOf("Short of labels" to "3 of 40", "Missed items" to "2", "Quantity misses" to "1", "Stale labels" to "4", "Checked" to "Thu, Oct 15 11:55 AM", "Store" to "Sandbox #914"),
             AlertText.facts(alertOf(Contract.coverage), names),
         )
         val blank = alertOf(Contract.coverage).copy(countMisses = null, missedItems = null, qtyMisses = null, staleLabels = null, checkedAt = null)
@@ -112,7 +112,7 @@ class NewAlertTypesTest {
 
     @Test fun digestRowLines() {
         val d = alertOf(Contract.digest).digest!!
-        assertEquals("Diagnostics · 5 days · Sandbox Store #914", digestWoLine(d.stuck[0], d.manyStores, names))
+        assertEquals("Diagnostics · 5 days · Sandbox #914", digestWoLine(d.stuck[0], d.manyStores, names))
         assertEquals("Lynnhaven #326", digestWoLine(d.followups[0], d.manyStores, names))
         assertEquals("Repair summary · 1 day", digestWoLine(DigestWo(914, 1, "Repair summary", 1), false, names))
         assertEquals("—", digestWoLine(DigestWo(914, 1, null), false, names))

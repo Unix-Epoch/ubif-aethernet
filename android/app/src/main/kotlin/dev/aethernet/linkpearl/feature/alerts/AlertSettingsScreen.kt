@@ -82,7 +82,7 @@ fun AlertSettingsScreen(
             SettingsUi.Loading -> Column(Modifier.padding(LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(4) { Skeleton(Modifier.fillMaxWidth(), height = 64.dp, shape = LpShapes.Row) }
             }
-            is SettingsUi.Failed -> StateMessage(if (ui.offline) "Offline" else "Couldn't load", actionLabel = "Retry", onAction = onRetry)
+            is SettingsUi.Failed -> StateMessage(if (ui.offline) "Offline" else "Couldn't load", icon = if (ui.offline) LpIcons.WifiOff else LpIcons.Warning, warn = !ui.offline, actionLabel = "Retry", onAction = onRetry)
             is SettingsUi.Ready -> {
                 val s = ui.bundle.settings
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.L)) {

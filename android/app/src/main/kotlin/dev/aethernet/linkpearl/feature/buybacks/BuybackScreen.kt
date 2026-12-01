@@ -46,7 +46,8 @@ import dev.aethernet.linkpearl.core.design.rememberHaptics
 import dev.aethernet.linkpearl.core.nav.LocalNavInset
 import dev.aethernet.linkpearl.feature.pullbacks.Message
 import dev.aethernet.linkpearl.feature.pullbacks.PcBadge
-import dev.aethernet.linkpearl.feature.pullbacks.ScanField
+import dev.aethernet.linkpearl.feature.pullbacks.ProgressChip
+import dev.aethernet.linkpearl.feature.pullbacks.ScanInput
 
 data class BuybackActions(val onBack: () -> Unit = {}, val onCode: (String, Boolean) -> Unit = { _, _ -> })
 
@@ -68,36 +69,28 @@ fun BuybackScreen(
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = LpSpacing.Gutter - 4.dp, end = LpSpacing.Gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             LpIconButton(LpIcons.Back, "Back", actions.onBack, Modifier.padding(end = 4.dp))
             Text("Buybacks", style = LpType.Screen, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
-            if (state is BbUi.Scanning) Row(
-                Modifier.glass().padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PcBadge(state.pc)
-                Text("${Fmt.count(state.run.added)} / ${Fmt.count(state.run.total)}", style = LpType.Chip, color = c.fg, maxLines = 1)
-            }
+            if (state is BbUi.Scanning) ProgressChip("${Fmt.count(state.run.added)} / ${Fmt.count(state.run.total)}") { PcBadge(state.pc) }
         }
         Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
             when (state) {
-                is BbUi.None -> StateMessage(if (state.stopped) "Stopped on the PC" else "No buybacks from the PC", Modifier.fillMaxWidth().padding(top = 40.dp))
-                is BbUi.Scanning -> ScanBody(state, actions, camera, typing)
+                is BbUi.None -> StateMessage(if (state.stopped) "Stopped on the PC" else "No buybacks from the PC", icon = LpIcons.Link, modifier = Modifier.fillMaxWidth().padding(top = 40.dp))
+                is BbUi.Scanning -> ScanBody(state, actions, camera, typing) { typing = it }
             }
         }
-        if (state is BbUi.Scanning && camera != null) Box(Modifier.fillMaxWidth().padding(horizontal = LpSpacing.Gutter).padding(top = 8.dp, bottom = 16.dp + navInset)) {
-            PillButton(if (typing) "Camera" else "Type", { typing = !typing }, Modifier.fillMaxWidth(), tonal = true)
-        }
+        if (state is BbUi.Scanning) Box(Modifier.padding(bottom = 16.dp + navInset))
     }
 }
 
 @Composable
-private fun ColumnScope.ScanBody(s: BbUi.Scanning, actions: BuybackActions, camera: (@Composable ((String) -> Unit) -> Unit)?, typing: Boolean) {
+private fun ColumnScope.ScanBody(s: BbUi.Scanning, actions: BuybackActions, camera: (@Composable ((String) -> Unit) -> Unit)?, typing: Boolean, onTyping: (Boolean) -> Unit) {
     val c = Lp.colors
     val haptics = rememberHaptics()
     val last = s.last
     LaunchedEffect(last?.label, last?.state) {
         when (last?.state) { BbScanState.Added -> haptics.confirm(); BbScanState.Failed -> haptics.reject(); else -> {} }
     }
-    if (camera != null && !typing) Box(Modifier.fillMaxWidth().height(180.dp).clip(LpShapes.Card)) { camera { actions.onCode(it, false) } }
-    if (typing || camera == null) ScanField(s.scans.size to s.notLabel, { actions.onCode(it, true) }, placeholder = "Scan buyback label")
+    ScanInput(typing, onTyping, s.scans.size to s.notLabel, { actions.onCode(it, true) }, "Scan buyback label",
+        camera?.let { cam -> { cam { actions.onCode(it, false) } } })
     when {
         s.notLabel != null -> Message("Not a buyback label", s.notLabel, bad = true)
         last?.state == BbScanState.Failed -> Message(last.message ?: "Couldn't add", last.label, bad = true)
@@ -119,12 +112,12 @@ private fun ColumnScope.ScanBody(s: BbUi.Scanning, actions: BuybackActions, came
             BbScanState.Added -> "Added" to Tone.Good
             BbScanState.Failed -> "Failed" to Tone.Warn
         }) }
-        items(s.toScan, key = { "t" + it.label }) { LabelRow(it.label, it.destination, "To scan" to Tone.Neutral) }
+        items(s.toScan, key = { "t" + it.label }) { LabelRow(it.label, it.destination, null) }
     }
 }
 
 @Composable
-private fun LabelRow(label: String, destination: String, chip: Pair<String, Tone>) {
+private fun LabelRow(label: String, destination: String, chip: Pair<String, Tone>?) {
     val c = Lp.colors
     Row(
         Modifier.fillMaxWidth().clip(LpShapes.Card).background(c.surf3).padding(horizontal = 14.dp, vertical = 10.dp),
@@ -134,6 +127,6 @@ private fun LabelRow(label: String, destination: String, chip: Pair<String, Tone
             Text("…" + label.takeLast(6), style = LpType.BodyStrong.copy(fontFamily = FontFamily.Monospace), color = c.fg, maxLines = 1)
             if (destination.isNotBlank()) Text(Buybacks.shortDestination(destination), style = LpType.Caption, color = c.soft, maxLines = 1)
         }
-        LpChip(chip.first, tone = chip.second)
+        if (chip != null) LpChip(chip.first, tone = chip.second)
     }
 }

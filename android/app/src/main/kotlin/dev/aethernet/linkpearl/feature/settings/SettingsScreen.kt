@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +38,7 @@ import dev.aethernet.linkpearl.core.design.LpDialog
 import dev.aethernet.linkpearl.core.design.LpIcon
 import dev.aethernet.linkpearl.core.design.LpIcons
 import dev.aethernet.linkpearl.core.design.LpListRow
+import dev.aethernet.linkpearl.core.design.LpSegmented
 import dev.aethernet.linkpearl.core.design.LpShapes
 import dev.aethernet.linkpearl.core.design.LpSpacing
 import dev.aethernet.linkpearl.core.design.LpType
@@ -77,7 +79,7 @@ fun SettingsScreen(
     update: UpdateState? = null,
 ) {
     val wide = LocalAdaptive.current.isTwoPane
-    val title = @Composable { Text("Settings", style = LpType.Screen, color = Lp.colors.fg, modifier = Modifier.heightIn(min = LpSpacing.Touch).semantics { heading() }) }
+    val title = @Composable { Text("Settings", style = LpType.Screen, color = Lp.colors.fg, maxLines = 1, modifier = Modifier.heightIn(min = 56.dp).wrapContentHeight(Alignment.CenterVertically).semantics { heading() }) }
     val left = @Composable {
         DeviceSection(state, actions); CustomerSection(state, actions); NotificationsSection(state, actions)
     }
@@ -165,25 +167,9 @@ private fun NotificationsSection(s: SettingsUiState, a: SettingsActions) = Secti
 
 @Composable
 private fun AppearanceSection(s: SettingsUiState, a: SettingsActions) = Section("Appearance") {
-    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Segment("Dark", "Dark", s.appearance == Appearance.Dark) { a.onAppearance(Appearance.Dark) }
-        Segment("Light", "Light", s.appearance == Appearance.Light) { a.onAppearance(Appearance.Light) }
-        Segment("Phone", "Follow phone", s.appearance == Appearance.System) { a.onAppearance(Appearance.System) }
-    }
-}
-
-@Composable
-private fun RowScope.Segment(label: String, description: String, selected: Boolean, onClick: () -> Unit) {
-    val c = Lp.colors
-    Row(
-        Modifier.weight(1f).heightIn(min = LpSpacing.Touch).background(if (selected) c.accSoft else androidx.compose.ui.graphics.Color.Transparent, LpShapes.Row)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .semantics { contentDescription = description }.padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-    ) {
-        if (selected) LpIcon(LpIcons.Check, null, size = 20.dp, tint = c.onAccSoft)
-        Text(label, style = if (selected) LpType.BodyStrong else LpType.Body, color = if (selected) c.onAccSoft else c.soft, maxLines = 1)
-    }
+    // The same segmented control as every other switcher (Week / Month / Year, Open / Closed).
+    val modes = listOf(Appearance.Dark, Appearance.Light, Appearance.System)
+    LpSegmented(listOf("Dark", "Light", "Phone"), modes.indexOf(s.appearance).coerceAtLeast(0), { a.onAppearance(modes[it]) }, Modifier.padding(8.dp))
 }
 
 @Composable

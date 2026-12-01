@@ -56,6 +56,7 @@ import dev.aethernet.linkpearl.feature.workorders.Problem
 import dev.aethernet.linkpearl.feature.workorders.SearchField
 import dev.aethernet.linkpearl.feature.workorders.canRetry
 import dev.aethernet.linkpearl.feature.workorders.problemText
+import dev.aethernet.linkpearl.feature.workorders.problemIcon
 
 data class PricesActions(
     val onBack: () -> Unit = {},
@@ -158,15 +159,15 @@ private fun ColumnScope.Results(state: PricesUi, actions: PricesActions) {
     }
     when {
         state.list == LoadView.Loading -> { SkeletonCard(); SkeletonCard() }
-        state.list == LoadView.Error -> StateMessage(problemText(state.problem), actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
-        state.noSheet -> StateMessage("No price sheet")
+        state.list == LoadView.Error -> StateMessage(problemText(state.problem), icon = problemIcon(state.problem), warn = state.problem != Problem.Offline, actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
+        state.noSheet -> StateMessage("No price sheet", icon = LpIcons.Receipt)
         state.query.isBlank() -> Unit
-        state.shown.isEmpty() -> StateMessage("No match")
+        state.shown.isEmpty() -> StateMessage("No match", icon = LpIcons.Search, warn = true)
         state.prices == LoadView.Loading -> SkeletonCard()
-        state.prices == LoadView.Error -> StateMessage(problemText(state.problem), actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
+        state.prices == LoadView.Error -> StateMessage(problemText(state.problem), icon = problemIcon(state.problem), warn = state.problem != Problem.Offline, actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
         state.prices == LoadView.Ok -> {
             val m = state.match
-            if (m == null) StateMessage("No match")
+            if (m == null) StateMessage("No match", icon = LpIcons.Search, warn = true)
             else {
                 RepairsCard(m)
                 OutlineButton("Share", LpIcons.Outbox, { actions.onShare(PriceFmt.shareText(listOf(m))) }, Modifier.fillMaxWidth())

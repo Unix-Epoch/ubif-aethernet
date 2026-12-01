@@ -190,7 +190,7 @@ fun WorkOrdersScreen(
         } else {
             when (state.view) {
                 LoadView.Loading -> Column(Modifier.padding(LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) { repeat(4) { SkeletonRow() } }
-                LoadView.Error -> StateMessage(problemText(state.problem), actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
+                LoadView.Error -> StateMessage(problemText(state.problem), icon = problemIcon(state.problem), warn = state.problem != Problem.Offline, actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
                 LoadView.Ok -> LpPullToRefresh(refreshing = state.refreshing, onRefresh = actions.onRefresh, modifier = Modifier.fillMaxSize()) {
                     LazyVerticalGrid(
                         columns = cells, state = listState, modifier = Modifier.fillMaxSize(),
@@ -266,7 +266,7 @@ private fun SearchResults(state: WoListUi, search: SearchUi, nowMs: Long, select
         ) {
             items(search.results, key = { "s" + it.key.id }) { row -> WoRowCard(row, state, nowMs, selected == row.key, showStoreAlways = true) { actions.onOpen(row) } }
         }
-        search.problem != null && search.problem != Problem.NotFound -> StateMessage(problemText(search.problem), actionLabel = "Retry") { actions.onQuery(search.query) }
+        search.problem != null && search.problem != Problem.NotFound -> StateMessage(problemText(search.problem), icon = problemIcon(search.problem), warn = search.problem != Problem.Offline, actionLabel = "Retry", onAction = { actions.onQuery(search.query) })
         else -> NoResults(search, state.unlocked, actions)
     }
 }

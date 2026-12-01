@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +64,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import dev.aethernet.linkpearl.core.design.Lp
 import dev.aethernet.linkpearl.core.design.LpShapes
@@ -76,6 +78,7 @@ import dev.aethernet.linkpearl.feature.scanner.ScannerPrefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlin.math.roundToInt
+import dev.aethernet.linkpearl.core.design.LpIcons
 
 /** Serial labels are 1D codes (Code 128, sometimes Code 39 or 93). Product codes (UPC/EAN), QR and Data Matrix are left out unless a caller asks. */
 val SERIAL_FORMATS = listOf(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_CODE_93)
@@ -83,12 +86,13 @@ val SERIAL_FORMATS = listOf(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Bar
 val QR_FORMATS = listOf(Barcode.FORMAT_QR_CODE)
 
 /**
- * Frames ML Kit reads: about 1600x1200 (4:3, like the preview). CameraX's own default is 640x480, too coarse for long, dense serial
- * labels (a 17-character Code 128 like 721265-0000001600 doesn't decode at 480 px across, and does from about 600 px across the label).
+ * Frames ML Kit reads (4:3, like the preview). CameraX's own default is 640x480, too coarse for long, dense serial labels: a
+ * 17-character Code 128 like 721265-0000001600 needs about 600 px across the label to decode. Labels get about 1920x1440, because at
+ * the phone's closest focus the label only fills part of the frame; QR, being square and coarse, keeps about 1600x1200.
  */
-private val ANALYSIS_RESOLUTION = ResolutionSelector.Builder()
+private fun analysisResolution(kind: ScanKind) = ResolutionSelector.Builder()
     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-    .setResolutionStrategy(ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+    .setResolutionStrategy(ResolutionStrategy(if (kind == ScanKind.Labels) Size(1920, 1440) else Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
     .build()
 
 /**
@@ -117,7 +121,7 @@ fun PullbackCamera(
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     if (!granted) {
         Box(Modifier.fillMaxSize().background(Lp.colors.surf3), contentAlignment = Alignment.Center) {
-            StateMessage("Camera is off", actionLabel = "Allow camera", onAction = { ask.launch(Manifest.permission.CAMERA) })
+            StateMessage("Camera is off", icon = LpIcons.Camera, actionLabel = "Allow camera", onAction = { ask.launch(Manifest.permission.CAMERA) })
         }
         return
     }
@@ -136,35 +140,64 @@ fun PullbackCamera(
         LifecycleCameraController(context).apply {
             setEnabledUseCases(if (onSnap != null) CameraController.IMAGE_ANALYSIS or CameraController.IMAGE_CAPTURE else CameraController.IMAGE_ANALYSIS)
             imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
-            imageAnalysisResolutionSelector = ANALYSIS_RESOLUTION
+            imageAnalysisResolutionSelector = analysisResolution(kind)
         }
     }
+    // Labels: when ML Kit sees a barcode too small to read, it asks to zoom in (never out), up to the camera's limit.
     val scanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder().setBarcodeFormats(formats.first(), *formats.drop(1).toIntArray()).build(),
+        val main = ContextCompat.getMainExecutor(context)
+        val options = BarcodeScannerOptions.Builder().setBarcodeFormats(formats.first(), *formats.drop(1).toIntArray())
+        if (kind == ScanKind.Labels) options.setZoomSuggestionOptions(
+            ZoomSuggestionOptions.Builder { ratio ->
+                main.execute {
+                    val now = controller.zoomState.value?.zoomRatio ?: 1f
+                    val max = controller.zoomState.value?.maxZoomRatio ?: ratio
+                    if (ratio > now) runCatching { controller.setZoomRatio(ratio.coerceAtMost(max)) }
+                }
+                true
+            }.setMaxSupportedZoomRatio(ScanTuning.ZOOM_MAX).build(),
         )
+        BarcodeScanning.getClient(options.build())
     }
     val feedback = remember { ScanFeedback(context) }
     val gate = remember { ScanGate({ tune }) }
+    // Serial labels: zxing-cpp reads the area's band first (it reads long, dense labels ML Kit misses); ML Kit reads the rest.
+    val serial = remember { if (kind == ScanKind.Labels) SerialReader(formats) else null }
     // The viewfinder's size in pixels (the analyzer's boxes are view-referenced, so they share these coordinates).
     var box by remember { mutableStateOf(IntSize.Zero) }
     val boxNow by rememberUpdatedState(box)
+    val viewSize = remember { AtomicReference(IntSize.Zero) }
     var hitAt by remember { mutableLongStateOf(0L) }
+    val worker = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(worker) { onDispose { worker.shutdown() } }
     DisposableEffect(controller, owner) {
-        val executor = ContextCompat.getMainExecutor(context)
-        controller.setImageAnalysisAnalyzer(executor, MlKitAnalyzer(listOf(scanner), CameraController.COORDINATE_SYSTEM_VIEW_REFERENCED, executor) { result ->
-            val size = boxNow
-            if (size.width == 0 || size.height == 0) return@MlKitAnalyzer
-            val area = tune.area
-            val codes = result.getValue(scanner).orEmpty()
-                .filter { b -> b.boundingBox?.let { r -> area.contains(r.exactCenterX() / size.width, r.exactCenterY() / size.height) } == true }
-                .mapNotNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) }
+        val main = ContextCompat.getMainExecutor(context)
+        // The codes of one frame, inside the area: the expected one first, then the gate decides.
+        fun found(codes: List<String>) {
             val ordered = codes.firstOrNull { Pullbacks.norm(it) == want }?.let { listOf(it) + (codes - it) } ?: codes
-            val v = gate.onFrame(ordered) ?: return@MlKitAnalyzer
+            val v = gate.onFrame(ordered) ?: return
             hitAt = System.currentTimeMillis()
             feedback.play(tune.vibrate, tune.sound)
             emit(v)
-        })
+        }
+        val ml = MlKitAnalyzer(listOf(scanner), CameraController.COORDINATE_SYSTEM_VIEW_REFERENCED, main) { result ->
+            val size = boxNow
+            if (size.width == 0 || size.height == 0) return@MlKitAnalyzer
+            val area = tune.area
+            found(result.getValue(scanner).orEmpty()
+                .filter { b -> b.boundingBox?.let { r -> area.contains(r.exactCenterX() / size.width, r.exactCenterY() / size.height) } == true }
+                .mapNotNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) })
+        }
+        val analyzer = if (serial == null) ml else object : ImageAnalysis.Analyzer {
+            override fun analyze(image: ImageProxy) {
+                val codes = runCatching { serial.band(image, viewSize.get(), tune.area) }.getOrDefault(emptyList())
+                if (codes.isEmpty()) ml.analyze(image) else { image.close(); main.execute { found(codes) } }
+            }
+            override fun getDefaultTargetResolution() = ml.defaultTargetResolution
+            override fun getTargetCoordinateSystem() = ml.targetCoordinateSystem
+            override fun updateTransform(matrix: android.graphics.Matrix?) = ml.updateTransform(matrix)
+        }
+        controller.setImageAnalysisAnalyzer(worker, analyzer)
         controller.bindToLifecycle(owner)
         onDispose { controller.unbind(); controller.clearImageAnalysisAnalyzer() }
     }
@@ -179,8 +212,6 @@ fun PullbackCamera(
     // Snap: the photo is turned upright and read off the main thread.
     val snapped by rememberUpdatedState(onSnap)
     var busy by remember { mutableStateOf(false) }
-    val worker = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(worker) { onDispose { worker.shutdown() } }
     fun snap() {
         if (busy || snapped == null) return
         busy = true
@@ -192,7 +223,11 @@ fun PullbackCamera(
                     val raw = image.toBitmap()
                     val rotation = image.imageInfo.rotationDegrees
                     image.close()
-                    Snap.of(raw, rotation) { Tasks.await(scanner.process(InputImage.fromBitmap(it, 0))) }
+                    Snap.of(
+                        raw, rotation,
+                        { bmp -> Tasks.await(scanner.process(InputImage.fromBitmap(bmp, 0))).mapNotNull { b -> b.rawValue?.trim()?.takeIf(String::isNotEmpty)?.let { v -> b.boundingBox?.let { v to it } } } },
+                        { bmp -> serial?.photo(bmp).orEmpty() },
+                    )
                 }.getOrElse { image.close(); Snap(null, emptyList()) }
                 done(s)
             }
@@ -208,7 +243,7 @@ fun PullbackCamera(
     var lit by remember { mutableStateOf(false) }
     LaunchedEffect(hitAt) { if (hitAt > 0) { lit = true; delay(700); lit = false } }
 
-    Box(Modifier.fillMaxSize().onSizeChanged { box = it }) {
+    Box(Modifier.fillMaxSize().onSizeChanged { box = it; viewSize.set(it) }) {
         AndroidView({ ctx -> PreviewView(ctx).apply { this.controller = controller; scaleType = PreviewView.ScaleType.FILL_CENTER } }, Modifier.fillMaxSize())
         ScanFrame(t.area, box, if (lit) Lp.colors.good else Lp.colors.fg, onArea)
         if (onSnap != null) Shutter(busy, ::snap, Modifier.align(Alignment.BottomEnd).padding(12.dp))

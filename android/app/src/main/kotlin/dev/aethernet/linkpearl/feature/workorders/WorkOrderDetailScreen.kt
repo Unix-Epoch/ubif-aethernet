@@ -122,7 +122,7 @@ fun WorkOrderDetailScreen(state: WoDetailUi, remaining: Duration?, showBack: Boo
             state.view == LoadView.Loading || d == null && state.view != LoadView.Error -> Column(Modifier.padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
                 SkeletonCard(); SkeletonCard(); SkeletonCard()
             }
-            state.view == LoadView.Error || d == null -> StateMessage(problemText(state.problem), actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
+            state.view == LoadView.Error || d == null -> StateMessage(problemText(state.problem), icon = problemIcon(state.problem), warn = state.problem != Problem.Offline, actionLabel = if (canRetry(state.problem)) "Retry" else null, onAction = actions.onRefresh)
             tabletop -> TabletopDetail(state, d, shown, nowMs, remaining, actions)
             else -> {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = LpSpacing.Gutter).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
