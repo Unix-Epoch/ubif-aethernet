@@ -104,17 +104,18 @@ fun MorningCheckScreen(
     modifier: Modifier = Modifier,
     camera: (@Composable (onCode: (String) -> Unit) -> Unit)? = null,
     startEditing: Boolean = false,
-    /** Unused: the camera is always shown now (kept so callers and screenshot tests still compile). */
-    @Suppress("UNUSED_PARAMETER") startScanning: Boolean = false,
+    startScanning: Boolean = false,
     /** Customer names show only while the app is unlocked (as on Work orders). */
     names: Boolean = true,
 ) {
     val navInset = LocalNavInset.current
     var editing by rememberSaveable { mutableStateOf(startEditing) }
+    // The camera is closed at first: the header's camera button opens it (to jump to a scanned work order).
+    var scanning by rememberSaveable { mutableStateOf(startScanning) }
     var typing by rememberSaveable { mutableStateOf(false) }
     val s = (state as? McUi.Checking)?.s
     Column(modifier.fillMaxSize()) {
-        Header(s, actions.onBack, (state as? McUi.Checking)?.online)
+        Header(s, actions.onBack, (state as? McUi.Checking)?.online, if (camera != null && s != null && !s.complete) ({ scanning = !scanning }) else null, scanning)
         Column(
             Modifier.weight(1f).fillMaxWidth().let { if (s != null && !s.complete) it else it.verticalScroll(rememberScrollState()) }
                 .padding(horizontal = LpSpacing.Gutter).padding(bottom = LpSpacing.M),
@@ -125,7 +126,7 @@ fun MorningCheckScreen(
                 is McUi.Start -> StartBody(state, actions)
                 is McUi.Waiting -> PcCard(state.pc, state.online)
                 is McUi.Ended -> StateMessage(when (state.reason) { "declined" -> "Declined on the PC"; "store" -> "Portal is on another store"; else -> "Stopped on the PC" }, icon = LpIcons.Link)
-                is McUi.Checking -> if (state.s.complete) DoneBody(state.s) else CheckBody(state.s, camera, typing, { typing = it }, actions.onScan, names) { editing = true }
+                is McUi.Checking -> if (state.s.complete) DoneBody(state.s) else CheckBody(state.s, if (scanning) camera else null, scanning, typing, { typing = it }, actions.onScan, names) { editing = true }
             }
         }
         val bottom = @Composable { content: @Composable () -> Unit ->
@@ -162,10 +163,11 @@ fun MorningCheckScreen(
 }
 
 @Composable
-private fun Header(s: McSession?, onBack: () -> Unit, online: Boolean?) {
+private fun Header(s: McSession?, onBack: () -> Unit, online: Boolean?, onCamera: (() -> Unit)?, scanning: Boolean) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = LpSpacing.Gutter - 4.dp, end = LpSpacing.Gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         LpIconButton(LpIcons.Back, "Back", onBack, Modifier.padding(end = 4.dp))
         Text("Morning check", style = LpType.Screen, color = Lp.colors.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
+        if (onCamera != null) LpIconButton(if (scanning) LpIcons.Close else LpIcons.Camera, if (scanning) "Close camera" else "Scan work order", onCamera, Modifier.padding(end = 4.dp))
         if (s != null) ProgressChip("${Fmt.count(s.done)} / ${Fmt.count(s.total)}", online?.let { { PcBadge(it) } })
     }
 }
@@ -188,14 +190,14 @@ private fun ColumnScope.StartBody(state: McUi.Start, actions: McActions) {
 // ---------------------------------------------------------------- one work order
 @Composable
 private fun ColumnScope.CheckBody(
-    s: McSession, camera: (@Composable ((String) -> Unit) -> Unit)?, typing: Boolean, onTyping: (Boolean) -> Unit, onScan: (String) -> Unit, names: Boolean,
+    s: McSession, camera: (@Composable ((String) -> Unit) -> Unit)?, scanning: Boolean, typing: Boolean, onTyping: (Boolean) -> Unit, onScan: (String) -> Unit, names: Boolean,
     onEdit: () -> Unit,
 ) {
     val c = Lp.colors
     val cur = s.current ?: return
     val haptics = rememberHaptics()
     LaunchedEffect(cur.mark, cur.failed) { if (cur.mark == McMark.Changed) haptics.confirm() else if (cur.mark == McMark.Failed) haptics.reject() }
-    ScanInput(typing, onTyping, s.idx to s.note, onScan, "Scan work order", camera?.let { cam -> { cam(onScan) } })
+    if (scanning) ScanInput(typing, onTyping, s.idx to s.note, onScan, "Scan work order", camera?.let { cam -> { cam(onScan) } })
     if (s.note == McNote.NotOpen) Message("Not an open work order", null)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ProgressBar(s.done.toFloat() / s.total.coerceAtLeast(1), c.acc, Modifier.weight(1f), growKey = "mc")
