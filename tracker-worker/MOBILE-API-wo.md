@@ -33,6 +33,7 @@ Row fields (list, find and the detail header all use the same row):
 | `notes` | `plain.notes.total` | note count, null when no plain part is stored yet |
 | `issues` | `issues` | Portal's issue names from the list row (`deviceIssues`), e.g. `["Screen"]`; `[]` = none; null until a script that sends them has scanned the store |
 | `attention` | `attention` | Portal's `attentionState` on an open work order: `warning`, `urgent` or null; always null when closed |
+| `nextUpdate`, `slaEnd` | `plain.workorder.nextUpdate`, `plain.workorder.slaEndTime` | ISO UTC or null; always null when closed (added Nov 30, 2026 for the Aethernet connector) |
 
 Detail adds: `nextUpdate`, `slaEnd`, `rfpAt`, `outcomeReason`, `soldAt` (all ISO or null; `soldAt` = when it reached Sale complete), the timeline, the cart, `parts` and `changes`. For a closed work order the detail's `wo` therefore has `closedAt`, `closedReason`, `soldAt`, `outcome`, `lastCartValue` (each null when unknown).
 
