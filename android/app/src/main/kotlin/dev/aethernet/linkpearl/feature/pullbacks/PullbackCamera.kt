@@ -9,7 +9,11 @@ import android.os.VibrationEffect
 import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.util.Size
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.mlkit.vision.MlKitAnalyzer
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
@@ -69,6 +73,15 @@ val SERIAL_FORMATS = listOf(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Bar
 val QR_FORMATS = listOf(Barcode.FORMAT_QR_CODE)
 
 /**
+ * Frames ML Kit reads: about 1600x1200 (4:3, like the preview). CameraX's own default is 640x480, too coarse for long, dense serial
+ * labels (a 17-character Code 128 like 721265-0000001600 doesn't decode at 480 px across, and does from about 600 px across the label).
+ */
+private val ANALYSIS_RESOLUTION = ResolutionSelector.Builder()
+    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+    .setResolutionStrategy(ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+    .build()
+
+/**
  * The camera viewfinder every scanner uses (Scan, Pullbacks, Linkshell): CameraX preview + ML Kit's bundled barcode model, reading
  * [formats] only. How it feels comes from Settings > Scanner ([ScannerPrefs], Labels or QR by [formats]) unless [tuning] is given:
  * the scanning area (only codes whose centre is inside it count), zoom, light, how many frames in a row must agree ([ScanGate]) and
@@ -109,6 +122,7 @@ fun PullbackCamera(
         LifecycleCameraController(context).apply {
             setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
             imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+            imageAnalysisResolutionSelector = ANALYSIS_RESOLUTION
         }
     }
     val scanner = remember {
