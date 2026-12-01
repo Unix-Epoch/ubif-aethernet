@@ -785,7 +785,7 @@ const AE = (() => {
       else if (k === 'html') el.innerHTML = v;
       else el.setAttribute(k, v === true ? '' : v);
     }
-    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
     // A ✕-only close button reads as "multiplication x" to a screen reader: give it a name (its title, else "Close").
     if (tag === 'button' && !el.hasAttribute('aria-label') && /^\s*[✕×]\s*$/.test(el.textContent)) el.setAttribute('aria-label', el.getAttribute('title') || 'Close');
     return el;
