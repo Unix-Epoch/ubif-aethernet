@@ -66,8 +66,9 @@ export async function register(req, env) {
   let b; try { b = await req.json(); } catch (_) { return oauthError('invalid_client_metadata', 'JSON body required'); }
   const uris = Array.isArray(b && b.redirect_uris) ? b.redirect_uris : [];
   if (!uris.length || uris.length > 5 || !uris.every(redirectOk)) return oauthError('invalid_redirect_uri', 'redirect_uris: 1 to 5 https, loopback http or app URIs');
-  const method = b.token_endpoint_auth_method;
-  if (method !== undefined && method !== 'none') return oauthError('invalid_client_metadata', 'public clients only (token_endpoint_auth_method none)');
+  // Every client is registered as public (no secret, PKCE instead), whatever method it asks for: RFC 7591 lets the server
+  // replace requested metadata, and the answer's token_endpoint_auth_method 'none' tells the client. Refusing instead breaks
+  // clients that ask for client_secret_post or client_secret_basic by default.
   const name = clean(b.client_name, 60) || 'AI client';
   const T = env.TR;
   const cutoff = new Date(Date.now() - UNUSED_CLIENT_DAYS * 86400000).toISOString();
@@ -156,9 +157,13 @@ const resourceOk = (r, origin) => r === origin + '/mcp' || r === origin || r ===
 // ---------------------------------------------------------------- token
 async function formOf(req) {
   const type = (req.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  if (type === 'application/json') { const b = await req.json().catch(() => null); return b && typeof b === 'object' ? b : null; }
-  const f = await req.formData().catch(() => null);
-  return f ? Object.fromEntries([...f.entries()].filter(([, v]) => typeof v === 'string')) : null;
+  let b;
+  if (type === 'application/json') { b = await req.json().catch(() => null); if (!b || typeof b !== 'object') return null; }
+  else { const f = await req.formData().catch(() => null); if (!f) return null; b = Object.fromEntries([...f.entries()].filter(([, v]) => typeof v === 'string')); }
+  // A client that sends its id as HTTP Basic (client_secret_basic, secret ignored) instead of in the body.
+  const m = /^Basic ([A-Za-z0-9+/=]+)$/.exec(req.headers.get('authorization') || '');
+  if (!b.client_id && m) { try { const id = decodeURIComponent(atob(m[1]).split(':')[0]); if (id) b.client_id = id; } catch (_) {} }
+  return b;
 }
 
 async function issue(env, clientId, email, scope) {

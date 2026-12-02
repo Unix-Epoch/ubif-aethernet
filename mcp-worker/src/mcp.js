@@ -28,9 +28,10 @@ async function audit(env, email, action, args, detail) {
 export async function mcp(req, env) {
   const origin = new URL(req.url).origin;
   const challenge = (error) => ({ 'www-authenticate': 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource"' + (error ? ', error="' + error + '"' : '') });
-  if (req.method !== 'POST') return json({ error: 'POST only' }, 405, { allow: 'POST' });
+  // The token is checked before the method, so any first request without one (a GET for an event stream included) gets the 401 that starts sign-in.
   const t = await bearer(req, env);
   if (!t) return json({ error: 'sign in required' }, 401, challenge(req.headers.get('authorization') ? 'invalid_token' : null));
+  if (req.method !== 'POST') return json({ error: 'POST only' }, 405, { allow: 'POST' });
   const who = await connectorUser(env, t.email);
   if (!who) return json({ error: 'no access' }, 403, challenge('insufficient_scope'));
   if (env.LIMITER) { const { success } = await env.LIMITER.limit({ key: 'mcp:' + t.email }); if (!success) return json({ error: 'slow down' }, 429); }

@@ -38,6 +38,9 @@ r = await call('POST', '/register', { body: { client_name: 'Bad', redirect_uris:
 assert.equal(r.status, 400);
 r = await call('POST', '/register', { body: { client_name: 'Bad', redirect_uris: ['http://evil.example/cb'] } });
 assert.equal(r.status, 400, 'plain http only to loopback');
+r = await call('POST', '/register', { body: { client_name: 'Secret asker', redirect_uris: ['https://ai.example/cb'], token_endpoint_auth_method: 'client_secret_post' } });
+assert.equal(r.status, 201, 'a client asking for a secret is registered as public');
+assert.equal(r.j.token_endpoint_auth_method, 'none');
 r = await call('POST', '/register', { body: { client_name: 'Test AI', redirect_uris: ['https://ai.example/cb', 'http://127.0.0.1:3334/cb'] } });
 assert.equal(r.status, 201);
 const CID = r.j.client_id, CB = 'https://ai.example/cb';
@@ -101,8 +104,8 @@ const stored = await env.TR.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE 
 assert.equal(stored.n, 0, 'tokens are stored only as hashes');
 
 // refresh: rotation, old refresh token spent
-r = await call('POST', '/token', { form: { grant_type: 'refresh_token', refresh_token: ownerRefresh, client_id: CID } });
-assert.equal(r.status, 200);
+r = await call('POST', '/token', { headers: { authorization: 'Basic ' + btoa(CID + ':') }, form: { grant_type: 'refresh_token', refresh_token: ownerRefresh } });
+assert.equal(r.status, 200, 'client id sent as HTTP Basic');
 const newRefresh = r.j.refresh_token; ownerTok = r.j.access_token;
 r = await call('POST', '/token', { form: { grant_type: 'refresh_token', refresh_token: ownerRefresh, client_id: CID } });
 assert.equal(r.j.error, 'invalid_grant');
@@ -133,6 +136,9 @@ assert.equal(r.j.result.protocolVersion, '2025-06-18');
 assert.ok(r.j.result.capabilities.tools);
 r = await call('POST', '/mcp', { headers: { authorization: 'Bearer ' + ownerTok }, body: { jsonrpc: '2.0', method: 'notifications/initialized' } });
 assert.equal(r.status, 202);
+r = await call('GET', '/mcp');
+assert.equal(r.status, 401, 'a GET without a token starts sign-in too');
+assert.match(r.h.get('www-authenticate'), /resource_metadata=/);
 r = await call('GET', '/mcp', { headers: { authorization: 'Bearer ' + ownerTok } });
 assert.equal(r.status, 405);
 
