@@ -150,7 +150,36 @@ data class RtLabelResponse(
     val row: RtLabelRow? = null,
     val movements: List<RtMovement> = emptyList(),
     val movementsTotal: Int? = null,
+    /** Tags people put on this serial, and their research notes (newest first). Absent on a tracker that predates them. */
+    val tags: List<RtTag> = emptyList(),
+    val notes: List<RtNote> = emptyList(),
 )
+
+/** A tag on a serial (`tracker-worker/src/retrace-tags.js`): one list shared by every store. [color] is one of [RtTagColors]; [here] counts the store's serials carrying it. */
+@Serializable
+data class RtTag(val id: Int = 0, val name: String = "", val color: String? = null, val here: Int? = null)
+
+/** A research note on a serial: [by] is the name shown with it (a person, or the phone that wrote it). */
+@Serializable
+data class RtNote(val id: Int = 0, val text: String = "", val by: String? = null, val at: String? = null)
+
+@Serializable
+data class RtTagsResponse(val tags: List<RtTag> = emptyList())
+
+/** What a tag or note write answers: the label's tags and notes after it. */
+@Serializable
+data class RtMarksResponse(val tags: List<RtTag> = emptyList(), val notes: List<RtNote> = emptyList())
+
+@Serializable
+data class RtNewTagResponse(val tag: RtTag? = null, val tags: List<RtTag> = emptyList())
+
+/** The tag colours (the admin site's palette for these tags), in the order the new-tag row offers them. */
+object RtTagColors {
+    val all: List<Pair<String, Long>> = listOf(
+        "red" to 0xFFD1344B, "amber" to 0xFFC27C00, "green" to 0xFF1A7F4B, "blue" to 0xFF2F47C9, "purple" to 0xFF8223D2, "gray" to 0xFF5D5E61,
+    )
+    fun argb(name: String?): Long = all.firstOrNull { it.first == name }?.second ?: 0xFF5D5E61
+}
 
 /** A purchase order: Portal's [status] text as stored, [counterpart] as stored, [total] in dollars, [labels] / [received] null until read. */
 @Serializable
@@ -205,6 +234,18 @@ sealed interface RtTarget {
 }
 
 /** One detail's state: [data] is the item or label answer once loaded. */
+/** A label's tags and notes being changed: the Tags sheet ([sheetOpen], every tag in [allTags]), a write in flight, a failed write's [message]. */
+data class RtMarksUi(
+    val sheetOpen: Boolean = false,
+    val allTags: List<RtTag>? = null,
+    val sheetLoading: Boolean = false,
+    val sheetFailed: Boolean = false,
+    val saving: Boolean = false,
+    /** Bumped after a note saves, so the note field clears. */
+    val noteSaved: Int = 0,
+    val message: String? = null,
+)
+
 data class RtDetailUi<T>(
     val stores: List<StoreRef> = emptyList(),
     val view: LoadView = LoadView.Loading,

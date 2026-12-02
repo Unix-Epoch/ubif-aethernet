@@ -117,6 +117,14 @@ private fun DetailContent(target: RtTarget, actions: RetraceDetailActions, showB
     val wired = actions.copy(onRetry = vm::refresh)
     when (target) {
         is RtTarget.Item -> { val ui by vm.item.collectAsStateWithLifecycle(); RetraceItemScreen(ui, target.item, target.store, showBack, wired, modifier, closeIcon) }
-        is RtTarget.Label -> { val ui by vm.label.collectAsStateWithLifecycle(); RetraceLabelScreen(ui, target.label, target.store, showBack, wired, modifier, closeIcon) }
+        is RtTarget.Label -> {
+            val ui by vm.label.collectAsStateWithLifecycle()
+            val marks by vm.marks.collectAsStateWithLifecycle()
+            val withMarks = wired.copy(
+                onOpenTags = vm::openTags, onCloseTags = vm::closeTags, onRetryTags = vm::retryTags, onToggleTag = vm::toggleTag, onNewTag = vm::newTag,
+                onAddNote = vm::addNote, onMessageShown = vm::messageShown,
+            )
+            RetraceLabelScreen(ui, target.label, target.store, showBack, withMarks, modifier, closeIcon, marks)
+        }
     }
 }

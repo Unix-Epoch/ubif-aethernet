@@ -493,6 +493,37 @@ CREATE TABLE IF NOT EXISTS inv_source_pause (
   paused_at TEXT, pushed_at TEXT, checked_at TEXT
 );
 
+-- Retrace tags and research notes on serials (migration 2026-12-02-retrace-tags.sql, src/retrace-tags.js).
+-- Keyed by the label alone, not (store, label): a serial's research follows it to any store. `store` is where it was written.
+-- The tag list, shared by every store. color: one of retrace-tags.js COLORS.
+CREATE TABLE IF NOT EXISTS inv_tags (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  created_by TEXT, created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inv_tags_name ON inv_tags (name COLLATE NOCASE);
+-- A tag on a label. by: an email (admin site) or 'device:<name>' (Linkpearl).
+CREATE TABLE IF NOT EXISTS inv_label_tags (
+  label TEXT NOT NULL,
+  tag INTEGER NOT NULL,
+  store INTEGER,
+  by TEXT, at TEXT NOT NULL,
+  PRIMARY KEY (label, tag)
+);
+CREATE INDEX IF NOT EXISTS inv_label_tags_tag ON inv_label_tags (tag);
+-- Research notes on a label, oldest kept. by_name: the name shown with the note. removed_at: taken down (kept, not shown).
+CREATE TABLE IF NOT EXISTS inv_label_notes (
+  id INTEGER PRIMARY KEY,
+  label TEXT NOT NULL,
+  store INTEGER,
+  text TEXT NOT NULL,
+  by TEXT, by_name TEXT, at TEXT NOT NULL,
+  removed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS inv_label_notes_label ON inv_label_notes (label, at);
+
+
 
 -- Nov 30, 2026: the Aethernet connector (mcp-worker/, migrations/2026-11-30-mcp.sql), a read-only MCP server for AI clients.
 -- OAuth 2.1 (mcp-worker/src/oauth.js). Clients register themselves (RFC 7591, public clients with PKCE); codes and tokens are stored as sha256 hashes.

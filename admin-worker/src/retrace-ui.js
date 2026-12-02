@@ -9,6 +9,8 @@
 // person ticks; its result and ticks are the only things saved); the server checks page and store on every call.
 // Collection queue (the strip's "N labels queued" link, and the Stale histories check): the labels waiting for their serial
 // history, in the order the collector reads them, with why each is queued; one of it and the coverage check is open at a time.
+// Tags and research notes on serials (Dec 2, 2026; tracker-worker/src/retrace-tags.js): tag chips under each serial and a Tagged filter, tags and
+// notes at the top of the label drawer, and the Tagged view (every tagged serial at the store, a filter per tag, Manage tags).
 // Store, item and PO live in the URL hash (#retrace?store=914&item=721276, &po=UBFPO…) so links can be shared.
 
 const CSS = `
@@ -135,6 +137,33 @@ const CSS = `
 .rt .srcrow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center} .rt .basis{font-size:11.5px;color:var(--muted)}
 .rt .srcwhy{font-size:12.5px;display:grid;gap:4px;background:var(--kbad);color:var(--kbadf);border-radius:10px;padding:10px 12px}
 .rt .paused{border-color:color-mix(in srgb,#d9a400 45%,var(--line))} .rt .ptop{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px} .rt .ptop .t{font-weight:700} .rt .ptop b.big{font-size:22px;font-variant-numeric:tabular-nums} .rt .ptop .r{margin-left:auto}
+/* tags and research notes on serials */
+.rt .tag,.rt-drawer .tag{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font-weight:700;font-size:11.5px;margin:0 4px 0 0;white-space:nowrap;
+  border:1px solid color-mix(in srgb,var(--c) 40%,transparent);color:color-mix(in srgb,var(--c) 80%,var(--fg));background:color-mix(in srgb,var(--c) 13%,var(--card))}
+.rt-drawer .tag .rm{border:0;background:none;padding:0;font-size:10px;opacity:.6;cursor:pointer;color:inherit} .rt-drawer .tag .rm:hover{opacity:1}
+.rt .tg{display:flex;flex-wrap:wrap;gap:4px 0;margin-top:5px;align-items:center} .rt .tg .tag{height:19px;font-size:11px;padding:0 7px}
+.rt .nt{font-size:11.5px;color:var(--soft);margin-left:2px;white-space:nowrap}
+.rt .fchip.ftag{border-style:dashed} .rt .fchip.ftag.on{border-style:solid}
+.rt-drawer .tsec{display:grid;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.rt-drawer .tags{display:flex;flex-wrap:wrap;gap:6px 0;align-items:center;position:relative}
+.rt-drawer .addt{height:24px;padding:0 10px;border:1px dashed var(--line);border-radius:999px;background:none;font:inherit;font-size:12px;color:var(--p);font-weight:700;cursor:pointer}
+.rt-drawer .notes{display:grid;gap:8px}
+.rt-drawer .note{background:var(--hd);border:1px solid var(--line);border-radius:10px;padding:8px 10px} .rt-drawer .note p{margin:3px 0 0;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.rt-drawer .nh{display:flex;gap:8px;font-size:12px;align-items:center} .rt-drawer .nh span{color:var(--soft);margin-left:auto}
+.rt-drawer .nh .rm{border:0;background:none;padding:0 0 0 4px;color:var(--soft);cursor:pointer;font-size:11px;opacity:0} .rt-drawer .note:hover .nh .rm,.rt-drawer .nh .rm:focus-visible{opacity:1}
+.rt-drawer .nadd{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}
+.rt-drawer .nadd textarea{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);color:var(--fg);resize:vertical;min-height:52px}
+.rt-drawer .sv{height:32px;padding:0 14px;border-radius:999px;border:0;background:var(--p);color:#fff;font:inherit;font-weight:700;font-size:13px;cursor:pointer} .rt-drawer .sv:disabled{opacity:.6;cursor:default}
+.rt-drawer .pop{position:absolute;top:30px;left:0;z-index:3;width:280px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:8px;display:grid;gap:2px;max-height:360px;overflow-y:auto}
+.rt-drawer .pop>input{height:34px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font:inherit;font-size:13px;margin-bottom:4px;background:var(--card);color:var(--fg)}
+.rt-drawer .pi{display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px;border:0;background:none;color:var(--fg);text-align:left}
+.rt-drawer .pi:hover{background:var(--hd)} .rt-drawer .pi small{margin-left:auto;color:var(--soft);font-variant-numeric:tabular-nums} .rt-drawer .pi input{accent-color:var(--p);margin:0}
+.rt-drawer .pi.new{color:var(--p);font-weight:700;flex-wrap:wrap}
+.rt .sw,.rt-drawer .sw{display:flex;gap:5px;margin-left:auto} .rt .sw i,.rt-drawer .sw i{width:16px;height:16px;border-radius:50%;background:var(--c);cursor:pointer} .rt .sw i.on,.rt-drawer .sw i.on{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--c)}
+.rt .dot2{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.rt td.ln{max-width:320px;font-size:12.5px;overflow-wrap:anywhere} .rt td .tag{margin-bottom:2px} .rt td.nw{white-space:nowrap}
+.rt .mt{display:grid;gap:6px;padding:12px 14px;border-bottom:1px solid var(--line);background:var(--hd)}
+.rt .mt .mr{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center} .rt .mt input{height:30px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font:inherit;font-size:13px;background:var(--card);color:var(--fg);width:220px} .rt .mt .sw{margin-left:0}
 @media (max-width:880px){.rt .rgrid{grid-template-columns:1fr}.rt .two{grid-template-columns:1fr}.rt .two > div + div{border-left:0;border-top:1px solid var(--line)}.rt .filters .r{margin-left:0}}
 @media (prefers-reduced-motion:no-preference){.rt .fchip,.rt .items .it{transition:background .12s}}
 `;
@@ -162,7 +191,7 @@ const PAUSED_MS = 25 * 60000;
 const EMPTY_SVG = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg>';
 
 let ui = null, S = null, el = {};
-const fresh = () => ({ src: 'all', srcData: null, sel: new Set(), store: null, view: 'items', item: null, po: null, group: 'all', range: 'all', q: '', stores: [], coverage: [], items: null, itemsTotal: 0, pos: null, posTotal: 0, data: null, sr: null, serials: [], label: null, results: null, vopen: false, verify: null, vbusy: false, qopen: false, queue: null, qbusy: false, qreason: 'all', qitem: '', qat: null });
+const fresh = () => ({ src: 'all', srcData: null, sel: new Set(), store: null, view: 'items', item: null, po: null, group: 'all', range: 'all', q: '', stores: [], coverage: [], items: null, itemsTotal: 0, pos: null, posTotal: 0, data: null, sr: null, serials: [], label: null, results: null, vopen: false, verify: null, vbusy: false, qopen: false, queue: null, qbusy: false, qreason: 'all', qitem: '', qat: null, tags: [], tagged: null, tagF: null, marks: null, manage: false });
 
 // ------------------------------------------------------------------ formatting
 const pad = (n) => String(n).padStart(2, '0');
@@ -212,12 +241,16 @@ function fromTo(m) {
   return '';
 }
 const kindChip = (k) => { const [label, cls] = kindOf(k); return ui.h('span', { class: 'kd ' + cls }, label); };
+// Tag colours (tracker-worker/src/retrace-tags.js COLORS).
+const TAG_COLORS = { red: '#d1344b', amber: '#c27c00', green: '#1a7f4b', blue: '#2f47c9', purple: '#8223d2', gray: '#5d5e61' };
+const tagChip = (t, extra) => ui.h('span', { class: 'tag', style: '--c:' + (TAG_COLORS[t.color] || TAG_COLORS.gray) }, t.name, extra || null);
 
 // ------------------------------------------------------------------ URL state
 function saveHash() {
   const p = new URLSearchParams();
   if (S.store != null) p.set('store', S.store);
-  if (S.view === 'pos') p.set('view', 'pos');
+  if (S.view === 'pos' || S.view === 'tagged') p.set('view', S.view);
+  if (S.view === 'tagged' && S.tagF) p.set('tag', S.tagF);
   if (S.po && el.po && !el.po.hidden) p.set('po', S.po); else if (S.item) p.set('item', S.item);
   if (S.label) p.set('label', S.label);
   try { history.replaceState(null, '', '#retrace?' + p.toString()); } catch (_) {}
@@ -240,7 +273,8 @@ export async function draw(m, helpers) {
   const want = Number(params.get('store'));
   if (want && ids.has(want)) S.store = want;
   if (S.store == null || !ids.has(S.store)) S.store = ids.has(914) ? 914 : S.stores.length ? S.stores[0].store : null;
-  if (params.get('view') === 'pos') S.view = 'pos';
+  if (params.get('view') === 'pos' || params.get('view') === 'tagged') S.view = params.get('view');
+  if (params.get('tag')) S.tagF = Number(params.get('tag')) || null;
   if (S.store == null) {
     return m.replaceChildren(h('div', { class: 'rt' }, emptyCard('No stores to show yet', 'Retrace fills in per store as Aethernet runs in a store browser. Stores you can see will show up here once they have.')));
   }
@@ -513,7 +547,7 @@ async function openQueue() { if (!S.qopen) await toggleQueue(); el.queue.scrollI
 // ------------------------------------------------------------------ store: list + right side
 async function switchStore(st) {
   S.store = st; S.item = null; S.po = null; S.data = null; S.label = null; S.results = null; S.q = ''; el.q.value = '';
-  S.src = 'all'; S.srcData = null; S.sel = new Set(); el.pause.hidden = true;
+  S.src = 'all'; S.srcData = null; S.sel = new Set(); el.pause.hidden = true; S.tagged = null; S.tagF = null; S.manage = false;
   S.vopen = false; S.verify = null; el.verify.hidden = true;
   S.qopen = false; S.queue = null; S.qreason = 'all'; S.qitem = ''; el.queue.hidden = true;
   closeDrawer(); drawHealth(); refreshStrip();
@@ -531,13 +565,14 @@ async function loadStore(want) {
       ['Stock and labels: every pass', 'Serial histories: 60 labels a pass', 'Purchase orders: draft, in transit and the last 14 days']));
     saveHash(); return;
   }
-  el.body.replaceChildren(h('div', { class: 'rgrid' },
+  el.segs = [];
+  el.body.replaceChildren(el.tagged = h('div', { class: 'rcard', hidden: true }), el.grid = h('div', { class: 'rgrid' },
     h('div', { class: 'rcard' },
-      h('div', { class: 'chd' }, el.seg = h('span', { class: 'seg' }, h('button', { type: 'button', 'data-v': 'items', onclick: () => setView('items') }, 'Items'), h('button', { type: 'button', 'data-v': 'pos', onclick: () => setView('pos') }, 'Purchase orders')),
-        el.segnote = h('span', { class: 'r rsoft rsm' })),
+      h('div', { class: 'chd' }, segEl(), el.segnote = h('span', { class: 'r rsoft rsm' })),
       el.srcf = h('div', { class: 'srcf', hidden: true }), el.bulk = h('div', { class: 'bulk', hidden: true }),
       el.list = h('div', { class: 'items' })),
     h('div', null, el.item = h('div', { class: 'rcard' }), el.po = h('div', { class: 'rcard', hidden: true }))));
+  if (S.view === 'tagged' && !want.po && !want.item) { await openTagged(); if (want.label) openLabel(want.label); return; }
   if (want.po) { drawList(); await openPo(want.po); }
   else {
     drawList();
@@ -547,7 +582,16 @@ async function loadStore(want) {
   if (want.label) openLabel(want.label);
 }
 
+// Items · Purchase orders · Tagged (one per card that shows it: the list card, and the Tagged view's own).
+function segEl() {
+  const b = (v, t) => ui.h('button', { type: 'button', 'data-v': v, onclick: () => setView(v) }, t);
+  const seg = ui.h('span', { class: 'seg' }, b('items', 'Items'), b('pos', 'Purchase orders'), b('tagged', 'Tagged'));
+  (el.segs || (el.segs = [])).push(seg);
+  return seg;
+}
 function setView(v) {
+  if (v === 'tagged') { S.results = null; S.q = ''; el.q.value = ''; return openTagged(); }
+  el.tagged.hidden = true; el.grid.hidden = false;
   S.view = v; S.results = null; S.q = ''; el.q.value = '';
   drawList();
   if (v === 'pos') { if (S.pos.length) openPo(S.po && S.pos.some((p) => p.po === S.po) ? S.po : S.pos[0].po); else showPoEmpty(); }
@@ -555,7 +599,7 @@ function setView(v) {
 }
 
 function drawList() {
-  el.seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view && !S.results));
+  for (const seg of el.segs) seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view && !S.results));
   drawSrcFilters();
   if (S.results) return drawResults();
   el.segnote.textContent = S.view === 'pos' ? 'newest first · Store ' + S.store : S.src !== 'all' ? '' : 'most recent movement first';
@@ -700,6 +744,7 @@ function sourceRow(d) {
 // ------------------------------------------------------------------ search
 async function search(q) {
   S.q = q;
+  if (q && S.view === 'tagged') { S.view = 'items'; el.tagged.hidden = true; el.grid.hidden = false; }
   if (!q) { S.results = null; drawList(); return; }
   if (q.length < 2) return ui.toast('Type at least 2 characters');
   try { S.results = await ui.api('GET', '/tracker/retrace/search?store=' + S.store + '&q=' + encodeURIComponent(q)); }
@@ -750,6 +795,7 @@ function serialsQuery(offset) {
 }
 async function openItem(item) {
   const h = ui.h;
+  if (el.grid && el.grid.hidden) { el.grid.hidden = false; el.tagged.hidden = true; if (S.view === 'tagged') S.view = 'items'; }
   if (el.po) el.po.hidden = true;
   el.item.hidden = false;
   if (!item) { el.item.replaceChildren(h('div', { class: 'rnote' }, 'No item movements at this store yet.')); saveHash(); return; }
@@ -799,6 +845,7 @@ function drawItem() {
       h('div', { class: 'counts' }, itemCounts(d).map(([k, v]) => h('div', { class: 'cnt' }, h('b', null, num(v)), h('span', null, k))))),
     h('div', { class: 'filters' },
       GROUPS.map(([g, label]) => h('button', { type: 'button', class: 'fchip' + (g === S.group ? ' on' : ''), onclick: () => { S.group = g; refilter(); } }, label, ' ', h('small', null, num(S.sr.groups[g] || 0)))),
+      S.sr.groups.tagged ? h('button', { type: 'button', class: 'fchip ftag' + (S.group === 'tagged' ? ' on' : ''), onclick: () => { S.group = 'tagged'; refilter(); } }, 'Tagged', ' ', h('small', null, num(S.sr.groups.tagged))) : null,
       h('span', { class: 'r' }, sel(RANGES, S.range, (v) => { S.range = v; refilter(); }, 'Moved in'))),
     h('div', { class: 'tw' }, h('table', null,
       h('thead', null, h('tr', null, ['Label', 'Status now', 'Where it is', 'Last movement', 'When', 'Moves'].map((t, k) => h('th', { class: k === 5 ? 'num' : null }, t)))), el.rows)),
@@ -818,7 +865,8 @@ function whereEl(r) {
 function serialRow(r) {
   const h = ui.h;
   return h('tr', { 'data-l': r.label, class: r.label === S.label ? 'on' : null, onclick: (e) => { if (!e.target.closest('a')) openLabel(r.label); } },
-    h('td', { class: 'mono' }, r.label), h('td', null, h('span', { class: 'kd ' + (r.group || 'other') }, r.now)), h('td', null, whereEl(r)),
+    h('td', null, h('span', { class: 'mono' }, r.label), (r.tags && r.tags.length) || r.notes ? h('div', { class: 'tg' }, (r.tags || []).map((t) => tagChip(t)), r.notes ? h('span', { class: 'nt', title: 'Notes' }, '✎ ' + r.notes) : null) : null),
+    h('td', null, h('span', { class: 'kd ' + (r.group || 'other') }, r.now)), h('td', null, whereEl(r)),
     h('td', null, r.last ? kindChip(r.last.kind) : h('span', { class: 'rsoft' }, 'No movement yet'), r.last && r.last.user ? h('span', { class: 'rsoft rsm', style: 'margin-left:6px' }, r.last.user) : null),
     h('td', { class: 'num' }, r.last ? when(r.last.at) : '—'), h('td', { class: 'num' }, num(r.moves)));
 }
@@ -887,7 +935,11 @@ async function openLabel(label) {
   ].filter(([, v]) => v);
   el.dsub.textContent = mv.length ? 'Full history, oldest first' : 'No movements recorded yet';
   const usedBox = wo ? usedOnWo(label, wo, mv) : null;
-  el.db.replaceChildren(
+  S.marks = j.marks || { tags: [], notes: [] };
+  el.marks = h('div', { class: 'tsec' });
+  drawMarks();
+  el.db.replaceChildren(...[
+    el.marks,
     usedBox,
     h('dl', { class: 'kv' }, kv.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
     h('ol', { class: 'tl' }, mv.map((m) => {
@@ -895,7 +947,7 @@ async function openLabel(label) {
       const p = [m.detail, ft, m.user ? 'by ' + m.user : null].filter(Boolean).join(' · ');
       return h('li', null, h('div', { class: 'w' }, when(m.at)), h('div', { class: 't' }, kindChip(m.kind), m.ref_id || m.wo ? refEl(m) : null),
         h('p', null, p || '', h('span', { class: 'rsoft', style: 'font-size:11px;margin-left:6px;opacity:.8' }, SRC(m.source, m.raw_event))));
-    })));
+    }))].filter(Boolean));
 }
 
 /*
@@ -926,6 +978,142 @@ function usedOnWo(label, wo, mv) {
   return h('div', { class: 'usedwo' }, h('b', null, 'Used on work order'), dl);
 }
 
+// ------------------------------------------------------------------ tags and research notes (tracker-worker/src/retrace-tags.js)
+// The open label's tags (+ Tag: tick existing ones, or make one) and its notes, newest first. A change updates the drawer, the serial row and the Tagged view.
+function drawMarks() {
+  const h = ui.h, mk = S.marks, label = S.label;
+  const tags = h('div', { class: 'tags' }, mk.tags.map((t) => tagChip(t, h('button', { class: 'rm', type: 'button', 'aria-label': 'Remove ' + t.name, onclick: () => setTags(label, { remove: [t.id] }) }, '✕'))),
+    h('button', { class: 'addt', type: 'button', 'aria-expanded': 'false', onclick: (e) => togglePicker(e.currentTarget) }, '+ Tag'));
+  const box = h('textarea', { rows: 2, placeholder: 'Add a note', 'aria-label': 'Add a note' });
+  const save = h('button', { class: 'sv', type: 'button', onclick: async () => {
+    if (!box.value.trim()) return box.focus();
+    save.disabled = true;
+    try { const r = await ui.api('POST', markPath(label, 'notes'), { text: box.value }); if (S.label === label) { S.marks = r.marks; drawMarks(); marksChanged(label); } }
+    catch (e) { save.disabled = false; ui.toast("Couldn't save: " + e.message); }
+  } }, 'Save');
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save.click(); });
+  el.marks.replaceChildren(tags, h('div', { class: 'notes' }, mk.notes.map((n) => h('div', { class: 'note' },
+    h('div', { class: 'nh' }, h('b', null, n.by || '—'), h('span', null, when(n.at)),
+      n.own || (ui.access && ui.access.owner) ? h('button', { class: 'rm', type: 'button', 'aria-label': 'Remove note', onclick: () => removeNote(label, n.id) }, '✕') : null),
+    h('p', null, n.text))), h('div', { class: 'nadd' }, box, save)));
+}
+const markPath = (label, what) => '/tracker/retrace/label/' + S.store + '/' + encodeURIComponent(label) + '/' + what;
+async function setTags(label, body) {
+  try { const r = await ui.api('POST', markPath(label, 'tags'), body); if (S.label === label) { S.marks = r.marks; drawMarks(); } marksChanged(label); }
+  catch (e) { ui.toast("Couldn't save: " + e.message); }
+}
+async function removeNote(label, id) {
+  try { const r = await ui.api('POST', markPath(label, 'notes/' + id + '/remove')); if (S.label === label) { S.marks = r.marks; drawMarks(); } marksChanged(label); }
+  catch (e) { ui.toast("Couldn't remove: " + e.message); }
+}
+// After a change: the open item's serial rows and the Tagged view read again.
+function marksChanged(label) {
+  loadTags();
+  if (S.view === 'tagged' && !el.tagged.hidden) loadTagged();
+  else if (S.data && S.serials.some((r) => r.label === label)) refilter();
+}
+async function loadTags() {
+  try { S.tags = (await ui.api('GET', '/tracker/retrace/tags/' + S.store)).tags; } catch (_) {}
+  return S.tags;
+}
+function togglePicker(btn) {
+  const h = ui.h, old = el.marks.querySelector('.pop');
+  if (old) { old.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+  btn.setAttribute('aria-expanded', 'true');
+  const label = S.label, input = h('input', { placeholder: 'Find or create a tag', 'aria-label': 'Find or create a tag' }), list = h('div', { style: 'display:contents' });
+  let color = 'red';
+  const pop = h('div', { class: 'pop' }, input, list);
+  const close = () => { pop.remove(); btn.setAttribute('aria-expanded', 'false'); removeEventListener('mousedown', outside, true); };
+  const outside = (e) => { if (!pop.contains(e.target) && e.target !== btn) close(); };
+  const draw = () => {
+    const q = input.value.trim().replace(/\s+/g, ' '), ql = q.toLowerCase(), on = new Set(S.marks.tags.map((t) => t.id));
+    const shown = S.tags.filter((t) => !ql || t.name.toLowerCase().includes(ql));
+    const rows = shown.map((t) => {
+      const box = h('input', { type: 'checkbox', onchange: (e) => setTags(label, e.target.checked ? { add: [t.id] } : { remove: [t.id] }) });
+      box.checked = on.has(t.id);
+      return h('label', { class: 'pi' }, box, tagChip(t), h('small', null, num(t.n)));
+    });
+    if (q && !S.tags.some((t) => t.name.toLowerCase() === ql)) {
+      const sw = h('span', { class: 'sw' }, Object.entries(TAG_COLORS).map(([k, c]) => h('i', { class: k === color ? 'on' : null, style: '--c:' + c, title: k, onclick: (e) => { e.stopPropagation(); color = k; draw(); } })));
+      rows.push(h('button', { class: 'pi new', type: 'button', onclick: create }, 'Create “' + q + '”', sw));
+    }
+    list.replaceChildren(...rows);
+  };
+  async function create() {
+    const q = input.value.trim();
+    if (!q) return;
+    try {
+      const r = await ui.api('POST', '/tracker/retrace/tags/' + S.store + '/new', { name: q, color });
+      S.tags = r.tags; input.value = '';
+      await setTags(label, { add: [r.tag.id] });
+    } catch (e) { ui.toast("Couldn't create: " + e.message); }
+  }
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const q = input.value.trim().toLowerCase(), hit = S.tags.find((t) => t.name.toLowerCase() === q); if (hit) setTags(label, { add: [hit.id] }); else create(); } if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+  btn.after(pop);
+  addEventListener('mousedown', outside, true);
+  draw(); input.focus();
+  loadTags().then(() => { if (pop.isConnected) draw(); });
+}
+
+// The Tagged view: every serial at the store with a tag or a note, newest research first; a filter per tag; Manage tags (rename, colour, remove).
+async function openTagged() {
+  S.view = 'tagged';
+  el.grid.hidden = true; el.tagged.hidden = false;
+  drawList();
+  el.tagged.replaceChildren(ui.h('div', { class: 'loading' }, 'Loading…'));
+  await loadTagged();
+}
+async function loadTagged() {
+  const st = S.store;
+  try {
+    const p = new URLSearchParams({ limit: '500' }); if (S.tagF) p.set('tag', S.tagF);
+    const j = await ui.api('GET', '/tracker/retrace/tagged/' + st + '?' + p.toString());
+    if (st !== S.store) return;
+    S.tagged = j; S.tags = j.tags;
+    if (S.tagF && !j.tags.some((t) => t.id === S.tagF)) { S.tagF = null; return loadTagged(); }
+  } catch (e) { el.tagged.replaceChildren(ui.h('div', { class: 'rnote' }, "Couldn't load: " + e.message)); return; }
+  drawTagged(); saveHash();
+}
+function drawTagged() {
+  const h = ui.h, d = S.tagged;
+  const chip = (id, label, n, c) => h('button', { type: 'button', class: 'fchip' + ((S.tagF || null) === id ? ' on' : ''), onclick: () => { S.tagF = id; loadTagged(); } },
+    c ? h('span', { class: 'dot2', style: '--c:' + c }) : null, label, ' ', h('small', null, num(n)));
+  el.segs = el.segs.filter((s) => s.isConnected);
+  const seg = segEl();
+  for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === 'tagged');
+  el.tagged.replaceChildren(
+    h('div', { class: 'chd' }, seg),
+    h('div', { class: 'srcf' }, chip(null, 'All', S.tagF ? null : d.total, null), d.tags.filter((t) => t.here).map((t) => chip(t.id, t.name, t.here, TAG_COLORS[t.color] || TAG_COLORS.gray)),
+      d.tags.length ? h('span', { style: 'margin-left:auto' }, h('button', { class: 'rbtn', type: 'button', 'aria-expanded': String(S.manage), onclick: () => { S.manage = !S.manage; drawTagged(); } }, 'Manage tags')) : null),
+    S.manage ? manageEl() : null,
+    h('div', { class: 'tw' }, h('table', null,
+      h('thead', null, h('tr', null, ['Label', 'Item', 'Tags', 'Status now', 'Latest note'].map((t) => h('th', null, t)))),
+      h('tbody', null, d.rows.length ? d.rows.map((r) => h('tr', { 'data-l': r.label, class: r.label === S.label ? 'on' : null, onclick: () => openLabel(r.label) },
+        h('td', { class: 'mono nw' }, r.label), h('td', null, r.name || (r.item ? 'Item ' + r.item : '—')), h('td', null, r.tags.map((t) => tagChip(t))),
+        h('td', null, r.now ? h('span', { class: 'kd ' + (r.group || 'other') }, r.now) : h('span', { class: 'rsoft' }, '—')),
+        h('td', { class: 'ln' }, r.note ? [r.note.text.length > 120 ? r.note.text.slice(0, 118) + '…' : r.note.text, ' ', h('span', { class: 'rsoft rsm' }, dayOnly(r.note.at))] : h('span', { class: 'rsoft' }, '—'))))
+        : [h('tr', null, h('td', { colspan: 5, class: 'rsoft', style: 'padding:18px 10px' }, 'No tagged serials at this store yet.'))]))));
+}
+function manageEl() {
+  const h = ui.h;
+  const edit = async (t, body) => {
+    try { S.tags = (await ui.api('POST', '/tracker/retrace/tags/' + S.store + '/' + t.id, body)).tags; await loadTagged(); }
+    catch (e) { ui.toast("Couldn't save: " + e.message); drawTagged(); }
+  };
+  return h('div', { class: 'mt' }, S.tagged.tags.map((t) => {
+    const name = h('input', { value: t.name, 'aria-label': 'Tag name', onchange: (e) => { const v = e.target.value.trim(); if (v && v !== t.name) edit(t, { name: v }); else e.target.value = t.name; } });
+    return h('div', { class: 'mr' }, name,
+      h('span', { class: 'sw' }, Object.entries(TAG_COLORS).map(([k, c]) => h('i', { class: k === t.color ? 'on' : null, style: '--c:' + c, title: k, onclick: () => (k === t.color ? null : edit(t, { color: k })) }))),
+      h('span', { class: 'rsoft rsm' }, num(t.n)),
+      h('button', { class: 'linkish', type: 'button', onclick: async () => {
+        if (!confirm('Remove the tag “' + t.name + '”? It comes off ' + num(t.n) + (t.n === 1 ? ' serial' : ' serials') + ' at every store. Notes stay.')) return;
+        try { S.tags = (await ui.api('POST', '/tracker/retrace/tags/' + S.store + '/' + t.id + '/remove')).tags; if (S.tagF === t.id) S.tagF = null; await loadTagged(); }
+        catch (e) { ui.toast("Couldn't remove: " + e.message); }
+      } }, 'Remove'));
+  }));
+}
+
 // ------------------------------------------------------------------ PO page
 const FIELD = { status: 'Status', approval: 'Approval', remaining: 'Remaining', registered: 'Registered', tracking: 'Tracking', autoReceiveAt: 'Auto-receive', autoReceivePaused: 'Auto-receive paused', mergedInto: 'Merged' };
 function poEventsView(events) {
@@ -949,6 +1137,7 @@ function poEventsView(events) {
 async function openPo(po) {
   const h = ui.h;
   S.po = po; closeDrawer();
+  if (el.grid && el.grid.hidden) { el.grid.hidden = false; el.tagged.hidden = true; S.view = 'pos'; drawList(); }
   el.item.hidden = true; el.po.hidden = false;
   el.list.querySelectorAll('.it').forEach((b) => b.classList.toggle('on', b.dataset.po === po));
   el.po.replaceChildren(h('div', { class: 'loading' }, 'Loading…'));

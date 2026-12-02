@@ -34,6 +34,11 @@ object RetraceFixtures {
         {"at":"2026-11-09T21:06:03.184Z","kind":"sold","refType":"sales_order","refId":"FSO000011111","label":"176255-0000514371"}],
       "movementsTotal":3}"""
 
+    /** A label with a tag and a note (retrace-tags.js, Dec 2, 2026). */
+    const val LABEL_TAGGED = """{"v":1,"now":"2026-12-02T15:06:04.444Z","store":914,"label":"176255-0000514371","row":{"label":"176255-0000514371","item":"176255","name":"Galaxy S23 screen","now":"Available","group":"in","wo":null,"po":"UBFPO000000001","salesOrder":null},
+      "tags":[{"id":1,"name":"Ghost serial","color":"amber"}],"notes":[{"id":3,"text":"Counted in bin B4.","by":"Garrett","at":"2026-11-30T14:52:00Z"}],
+      "movements":[{"at":"2026-10-28T09:06:03.182Z","kind":"received","refType":"po","refId":"UBFPO000000001","label":"176255-0000514371"}],"movementsTotal":1}"""
+
     /** A label with movements but no label row. */
     const val LABEL_NO_ROW = """{"v":1,"now":"2026-11-14T01:06:04.444Z","store":914,"label":"176255-0000999999","row":null,
       "movements":[{"at":"2026-11-09T21:06:03.184Z","kind":"some_new_kind","refType":"warehouse_table","refId":"X1","label":"176255-0000999999"}],"movementsTotal":1}"""

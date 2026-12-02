@@ -156,7 +156,11 @@ class RetraceDetailViewModel(
     private val _label = MutableStateFlow(RtDetailUi<RtLabelResponse>())
     val item: StateFlow<RtDetailUi<RtItemResponse>> = _item.asStateFlow()
     val label: StateFlow<RtDetailUi<RtLabelResponse>> = _label.asStateFlow()
+    private val _marks = MutableStateFlow(RtMarksUi())
+    /** The label's tags and notes being changed (a label target only). */
+    val marks: StateFlow<RtMarksUi> = _marks.asStateFlow()
     private var job: Job? = null
+    private var writeJob: Job? = null
 
     init {
         viewModelScope.launch { auth?.state?.collect { s -> if (s is AuthState.Registered) { _item.update { it.copy(stores = s.stores) }; _label.update { it.copy(stores = s.stores) } } } }
@@ -164,6 +168,77 @@ class RetraceDetailViewModel(
     }
 
     fun refresh() = load(manual = true)
+
+    // ---- tags and research notes (a label only) ----
+
+    fun openTags() {
+        _marks.update { it.copy(sheetOpen = true) }
+        loadTags()
+    }
+
+    fun closeTags() = _marks.update { it.copy(sheetOpen = false) }
+
+    fun retryTags() = loadTags()
+
+    private fun loadTags() {
+        val t = target as? RtTarget.Label ?: return
+        _marks.update { it.copy(sheetLoading = true, sheetFailed = false) }
+        viewModelScope.launch {
+            when (val r = repo.tags(t.store)) {
+                is ApiResult.Success -> _marks.update { it.copy(allTags = r.value.tags, sheetLoading = false) }
+                is ApiResult.Failure -> _marks.update { it.copy(sheetLoading = false, sheetFailed = true) }
+            }
+        }
+    }
+
+    /** Puts a tag on the label ([on]) or takes it off. */
+    fun toggleTag(id: Int, on: Boolean) = write("Couldn't change the tags") { t -> repo.setTags(t.store, t.label, if (on) listOf(id) else emptyList(), if (on) emptyList() else listOf(id)) }
+
+    /** Makes a tag (or finds one by that name) and puts it on the label. */
+    fun newTag(name: String, color: String) {
+        val t = target as? RtTarget.Label ?: return
+        val n = name.trim().replace(Regex("\\s+"), " ")
+        if (n.isEmpty() || writeJob?.isActive == true) return
+        _marks.update { it.copy(saving = true) }
+        writeJob = viewModelScope.launch {
+            when (val r = repo.newTag(t.store, n, color)) {
+                is ApiResult.Success -> {
+                    _marks.update { it.copy(allTags = r.value.tags) }
+                    val id = r.value.tag?.id
+                    if (id == null) _marks.update { it.copy(saving = false) } else when (val w = repo.setTags(t.store, t.label, listOf(id), emptyList())) {
+                        is ApiResult.Success -> applyMarks(w.value)
+                        is ApiResult.Failure -> _marks.update { it.copy(saving = false, message = "Couldn't change the tags") }
+                    }
+                }
+                is ApiResult.Failure -> _marks.update { it.copy(saving = false, message = "Couldn't make the tag") }
+            }
+        }
+    }
+
+    fun addNote(text: String): Boolean {
+        if (text.isBlank()) return false
+        write("Couldn't save the note", clearNote = true) { t -> repo.addNote(t.store, t.label, text.trim()) }
+        return true
+    }
+
+    fun messageShown() = _marks.update { it.copy(message = null) }
+
+    private fun write(failText: String, clearNote: Boolean = false, call: suspend (RtTarget.Label) -> ApiResult<RtMarksResponse>) {
+        val t = target as? RtTarget.Label ?: return
+        if (writeJob?.isActive == true) return
+        _marks.update { it.copy(saving = true) }
+        writeJob = viewModelScope.launch {
+            when (val r = call(t)) {
+                is ApiResult.Success -> { applyMarks(r.value); if (clearNote) _marks.update { it.copy(noteSaved = it.noteSaved + 1) } }
+                is ApiResult.Failure -> _marks.update { it.copy(saving = false, message = failText) }
+            }
+        }
+    }
+
+    private fun applyMarks(m: RtMarksResponse) {
+        _label.update { s -> s.copy(data = s.data?.copy(tags = m.tags, notes = m.notes)) }
+        _marks.update { it.copy(saving = false) }
+    }
 
     private fun load(manual: Boolean) {
         job?.cancel()

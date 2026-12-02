@@ -1471,7 +1471,7 @@ await test('where a label stands now', async () => {
     const sr = (await admin('owner@x.com', '/retrace/serials/561/561001')).j, nowOf = Object.fromEntries(sr.serials.map((x) => [x.label.slice(-1), x.now]));
     assert.deepEqual(nowOf, { 1: 'Sold', 2: 'Available', 3: 'Reserved', 4: 'Sold', 5: 'Available', 6: 'Used on repair', 7: 'Adjusted out' }, 'serials: Sold then consigned → owned stays Sold');
     assert.deepEqual(sr.serials.find((x) => x.label.endsWith('1')).last.kind, 'consignment_changed', 'the last movement shown is still the consignment change');
-    assert.deepEqual(sr.groups, { all: 7, in: 2, wo: 1, out: 4, q: 0, bad: 0 });
+    assert.deepEqual(sr.groups, { all: 7, in: 2, wo: 1, out: 4, q: 0, bad: 0, tagged: 0 });
     const it = (await admin('owner@x.com', '/retrace/item/561/561001')).j;
     const byNow = {}; for (const c of it.counts) byNow[c.now] = (byNow[c.now] || 0) + c.n;
     assert.deepEqual(byNow, { Sold: 2, Available: 2, Reserved: 1, 'Used on repair': 1, 'Adjusted out': 1 }, 'item counts (the tiles\' fallback) use the derived status');
