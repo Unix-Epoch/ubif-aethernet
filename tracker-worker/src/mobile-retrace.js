@@ -6,6 +6,14 @@
     GET /v1/agents/m/retrace/item/<store>/<item>[?group=in|wo|out|q|bad]   one item: info, counts by "now" group, labels, recent movements
     GET /v1/agents/m/retrace/label/<store>/<label>                   one label: row and movement timeline
     GET /v1/agents/m/retrace/pos?store=<id>&after=&limit=            purchase orders, newest first
+    GET  /v1/agents/m/retrace/tags?store=<id>                        the tag list (retrace-tags.js), A to Z: [{ id, name, color, here }]
+    POST /v1/agents/m/retrace/tags { store, name, color }            makes a tag (a name already listed answers that tag) → { tag, tags }
+    POST /v1/agents/m/retrace/label/<store>/<label>/tags { add: [id], remove: [id] }   → { tags, notes }
+    POST /v1/agents/m/retrace/label/<store>/<label>/notes { text }                     → { tags, notes }
+
+  Tags and research notes (Dec 2, 2026) are the one exception to "no free text, no people": a label's answer carries its tags and notes, and each
+  note names who wrote it (the person's name on the admin site, the phone's name from Linkpearl). They are what people wrote about the serial, not
+  Portal's data. A phone's writes are recorded as 'device:<id>' with the phone's name shown, and logged.
 
   Access: store must be one of device.stores (403 "not your store"; a missing or malformed store is 400). Plain reads are not logged (no sealed data here).
   Never in a response: inv_movements.user_name, inv_labels.imei / oem_serial (neither column is ever selected), inv_verify_ticks.checked_by, movement detail /
@@ -13,10 +21,11 @@
   Indexes used: inv_mv_item (store, item, at), inv_mv_label (store, label, at), inv_labels PK (store, label) and inv_labels_item (store, item), inv_items PK,
   inv_docs PK (store, type, id), inv_cursors PK. No migration needed.
 */
-import { json, fail, int, httpError, cleanAny, parse } from './http.js';
+import { json, fail, int, httpError, cleanAny, parse, readJson } from './http.js';
 import { cleanLabel, parseLabel } from './retrace.js';
 import { storeOf } from './mobile-agent.js';
 import { nowCols, rowNow, nowCountsRows, nowCountsStmt, availRes } from './retrace-now.js';
+import { listTags, labelMarks, createTag, setLabelTags, addNote, labelAt } from './retrace-tags.js';
 
 const DEFAULT_LIMIT = 25, MAX_LIMIT = 100;
 const ITEM_LABELS = 100, ITEM_LABELS_READ = 1000, ITEM_MOVES = 50, LABEL_MOVES = 300, LABEL_HITS = 10;
@@ -136,7 +145,8 @@ async function label(env, url, device, h, store, labelNo) {
   let now = null, group = null;
   if (l) [now, group] = rowNow(l);
   const list = moves.results.map(movement).reverse(); // oldest to newest; when capped, the newest LABEL_MOVES
-  return json({ v: 1, now: h.now(), store, label: labelNo,
+  const mk = await labelMarks(T, labelNo, null);
+  return json({ v: 1, now: h.now(), store, label: labelNo, tags: mk.tags, notes: mk.notes.map(noteOut),
     row: l && { label: l.label, item: l.item || null, name: l.name || null, now, group, wo: l.wo || null, po: l.po || null, salesOrder: l.sales_order || null },
     movements: list, movementsTotal: total.results[0].n });
 }
@@ -171,11 +181,38 @@ async function pos(env, url, device, h) {
   return json(out);
 }
 
+// ---------------------------------------------------------------- tags and notes
+const noteOut = (n) => ({ id: n.id, text: n.text, by: n.by, at: n.at });
+const tagOut = (t) => ({ id: t.id, name: t.name, color: t.color, here: t.here });
+async function writes(req, env, url, device, h, path) {
+  const T = env.TR, at = h.now(), by = 'device:' + device.id;
+  if (path === '/tags') {
+    const b = await readJson(req, 2000), store = storeOf(device, b.store == null ? null : String(b.store));
+    const tag = await createTag(T, b, by, at);
+    await h.log(env, by, 'retrace:tag-new', store, null, tag.name);
+    return json({ tag: { id: tag.id, name: tag.name, color: tag.color }, tags: (await listTags(T, store)).map(tagOut) });
+  }
+  const m = path.match(/^\/label\/(\d{1,6})\/([^/]{1,80})\/(tags|notes)$/);
+  if (!m) return fail(404, 'not found');
+  const store = storeOf(device, m[1]), lb = cleanLabel(unesc(m[2]));
+  if (!lb) throw httpError(400, 'not a label');
+  if (!(await labelAt(T, store, lb))) throw httpError(404, 'label not seen at this store');
+  if (m[3] === 'tags') { await setLabelTags(T, lb, store, await readJson(req, 4000), by, at); await h.log(env, by, 'retrace:label-tags', store, null, lb); }
+  else { await addNote(T, lb, store, (await readJson(req, 12000)).text, by, device.name || 'Linkpearl', at); await h.log(env, by, 'retrace:note', store, null, lb); }
+  const mk = await labelMarks(T, lb, null);
+  return json({ tags: mk.tags, notes: mk.notes.map(noteOut) });
+}
+
 // ---------------------------------------------------------------- dispatch
 export async function retraceApi(req, env, url, device, h) {
-  if (req.method !== 'GET') return fail(404, 'not found');
   const path = url.pathname.replace(/^\/v1\/agents\/m\/retrace/, '') || '/';
+  if (req.method === 'POST') {
+    try { return await writes(req, env, url, device, h, path); }
+    catch (e) { if (e && e.status && e.status < 600) return fail(e.status, e.message); throw e; }
+  }
+  if (req.method !== 'GET') return fail(404, 'not found');
   try {
+    if (path === '/tags') { const store = storeOf(device, url.searchParams.get('store')); return json({ v: 1, tags: (await listTags(env.TR, store)).map(tagOut) }); }
     if (path === '/items') return await items(env, url, device, h);
     if (path === '/pos') return await pos(env, url, device, h);
     let m = path.match(/^\/item\/(\d{1,6})\/([^/]{1,80})$/);

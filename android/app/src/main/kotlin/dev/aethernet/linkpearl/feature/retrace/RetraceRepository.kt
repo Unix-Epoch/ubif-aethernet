@@ -6,6 +6,10 @@ import dev.aethernet.linkpearl.core.data.decode
 import dev.aethernet.linkpearl.feature.workorders.WoJson
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Retrace calls through [ApiClient] (`tracker-worker/MOBILE-API-retrace.md`): one store per request, plain data only, nothing cached.
@@ -32,6 +36,21 @@ class RetraceRepository(private val api: ApiClient) {
         val params = buildMap { put("store", store.toString()); put("limit", limit.toString()); if (after != null) put("after", after) }
         return decode(api.get("$BASE/pos", params), RtPosResponse.serializer())
     }
+
+    /** The tag list (every store's), with how many of [store]'s serials carry each. */
+    suspend fun tags(store: Int): ApiResult<RtTagsResponse> = decode(api.get("$BASE/tags", mapOf("store" to store.toString())), RtTagsResponse.serializer())
+
+    /** Makes a tag (a name already listed answers that tag). */
+    suspend fun newTag(store: Int, name: String, color: String): ApiResult<RtNewTagResponse> =
+        decode(api.post("$BASE/tags", buildJsonObject { put("store", store); put("name", name); put("color", color) }), RtNewTagResponse.serializer())
+
+    suspend fun setTags(store: Int, label: String, on: List<Int>, off: List<Int>): ApiResult<RtMarksResponse> =
+        decode(api.post("$BASE/label/$store/${enc(label)}/tags", buildJsonObject {
+            put("add", buildJsonArray { on.forEach { add(JsonPrimitive(it)) } }); put("remove", buildJsonArray { off.forEach { add(JsonPrimitive(it)) } })
+        }), RtMarksResponse.serializer())
+
+    suspend fun addNote(store: Int, label: String, text: String): ApiResult<RtMarksResponse> =
+        decode(api.post("$BASE/label/$store/${enc(label)}/notes", buildJsonObject { put("text", text) }), RtMarksResponse.serializer())
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 

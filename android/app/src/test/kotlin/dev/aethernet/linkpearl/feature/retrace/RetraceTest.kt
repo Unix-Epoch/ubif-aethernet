@@ -185,4 +185,44 @@ class RetraceTest {
         vm.refresh()
         assertEquals(LoadView.Ok, vm.item.value.view)
     }
+
+    // ---- tags and research notes ---------------------------------------------------------------------------------------------
+
+    @Test fun labelTagsAndNotes() = runTest {
+        val path = "/v1/agents/m/retrace/label/914/176255-0000514371"
+        api.on({ p, _ -> p == path }, RetraceFixtures.LABEL_TAGGED)
+        api.on({ p, _ -> p == "/v1/agents/m/retrace/tags" }, """{"tags":[{"id":1,"name":"Ghost serial","color":"amber","here":4},{"id":2,"name":"Checked","color":"green","here":1}]}""")
+        api.onPost({ p, _ -> p == "$path/tags" }, """{"tags":[{"id":1,"name":"Ghost serial","color":"amber"},{"id":2,"name":"Checked","color":"green"}],"notes":[]}""")
+        api.onPost({ p, _ -> p == "$path/notes" }, """{"tags":[{"id":1,"name":"Ghost serial","color":"amber"}],"notes":[{"id":5,"text":"Seen in drawer 3.","by":"Counter phone","at":"2026-12-02T15:00:00Z"}]}""")
+        val vm = RetraceDetailViewModel(RetraceRepository(api), TestAuth(), RtTarget.Label(914, "176255-0000514371"))
+        val d = vm.label.value.data!!
+        assertEquals(listOf("Ghost serial"), d.tags.map { it.name }); assertEquals("Counted in bin B4.", d.notes.single().text)
+        vm.openTags()
+        assertTrue(vm.marks.value.sheetOpen); assertEquals(2, vm.marks.value.allTags!!.size); assertEquals(mapOf("store" to "914"), api.calls.last().second)
+        vm.toggleTag(2, true)
+        assertEquals("""{"add":[2],"remove":[]}""", api.posts.last().second.toString())
+        assertEquals(listOf("Ghost serial", "Checked"), vm.label.value.data!!.tags.map { it.name })
+        assertFalse(vm.addNote("  "))
+        assertTrue(vm.addNote(" Seen in drawer 3. "))
+        assertEquals("""{"text":"Seen in drawer 3."}""", api.posts.last().second.toString())
+        assertEquals("Counter phone", vm.label.value.data!!.notes.single().by); assertEquals(1, vm.marks.value.noteSaved)
+        api.failPost({ p, _ -> p == "$path/tags" }, ApiResult.Failure(ApiError.Server, 500))
+        vm.toggleTag(1, false)
+        assertEquals("Couldn't change the tags", vm.marks.value.message); assertFalse(vm.marks.value.saving)
+        vm.messageShown(); assertNull(vm.marks.value.message)
+    }
+
+    @Test fun newTagIsMadeThenPutOn() = runTest {
+        val path = "/v1/agents/m/retrace/label/914/176255-0000514371"
+        api.on({ p, _ -> p == path }, RetraceFixtures.LABEL)
+        api.onPost({ p, _ -> p == "/v1/agents/m/retrace/tags" }, """{"tag":{"id":7,"name":"Vendor RMA","color":"blue"},"tags":[{"id":7,"name":"Vendor RMA","color":"blue","here":0}]}""")
+        api.onPost({ p, _ -> p == "$path/tags" }, """{"tags":[{"id":7,"name":"Vendor RMA","color":"blue"}],"notes":[]}""")
+        val vm = RetraceDetailViewModel(RetraceRepository(api), TestAuth(), RtTarget.Label(914, "176255-0000514371"))
+        assertTrue(vm.label.value.data!!.tags.isEmpty())
+        vm.newTag("  Vendor   RMA ", "blue")
+        assertEquals("""{"store":914,"name":"Vendor RMA","color":"blue"}""", api.posts[0].second.toString())
+        assertEquals("""{"add":[7],"remove":[]}""", api.posts[1].second.toString())
+        assertEquals(listOf("Vendor RMA"), vm.label.value.data!!.tags.map { it.name })
+        assertEquals(0xFF2F47C9, RtTagColors.argb("blue")); assertEquals(0xFF5D5E61, RtTagColors.argb("nope"))
+    }
 }

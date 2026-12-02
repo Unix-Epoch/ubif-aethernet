@@ -48,6 +48,7 @@ import dev.aethernet.linkpearl.feature.workorders.LocalWoClock
 import dev.aethernet.linkpearl.feature.workorders.TimelineRow
 import dev.aethernet.linkpearl.feature.workorders.TimelineRows
 import dev.aethernet.linkpearl.feature.workorders.WoFmt
+import dev.aethernet.linkpearl.feature.workorders.WoSnackbar
 import dev.aethernet.linkpearl.feature.workorders.canRetry
 import dev.aethernet.linkpearl.feature.workorders.problemText
 import dev.aethernet.linkpearl.feature.workorders.problemIcon
@@ -61,6 +62,14 @@ data class RetraceDetailActions(
     val onOpenLabel: (String) -> Unit = {},
     /** A work order reference (a label's linked WO, a movement's WO) opens that work order in the existing Work orders detail. */
     val onOpenWo: (String) -> Unit = {},
+    /** A label's tags and research notes (RetraceMarks.kt). */
+    val onOpenTags: () -> Unit = {},
+    val onCloseTags: () -> Unit = {},
+    val onRetryTags: () -> Unit = {},
+    val onToggleTag: (id: Int, on: Boolean) -> Unit = { _, _ -> },
+    val onNewTag: (name: String, color: String) -> Unit = { _, _ -> },
+    val onAddNote: (String) -> Boolean = { false },
+    val onMessageShown: () -> Unit = {},
 )
 
 /** The top bar both Retrace details share: back (or close in the wide panel) and the number. */
@@ -176,10 +185,12 @@ private fun CountTile(group: NowGroup, n: Int, modifier: Modifier = Modifier) {
 @Composable
 fun RetraceLabelScreen(
     ui: RtDetailUi<RtLabelResponse>, label: String, store: Int, showBack: Boolean, actions: RetraceDetailActions, modifier: Modifier = Modifier, closeIcon: Boolean = false,
+    marks: RtMarksUi = RtMarksUi(),
 ) {
     val c = Lp.colors
     val zone = LocalWoClock.current.zone
-    Column(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
         DetailBar(label, showBack, closeIcon, actions.onBack)
         val d = ui.data
         when {
@@ -204,6 +215,7 @@ fun RetraceLabelScreen(
                         LabelValue("Purchase order", row.po ?: Fmt.DASH, Modifier.weight(1f))
                     }
                 }
+                RtMarksCard(d.tags, d.notes, marks, actions)
                 LpCard {
                     CardLabel("Timeline", trailing = { Text(countText(d.movements.size, d.movementsTotal), style = LpType.Label, color = c.soft) })
                     Spacer(Modifier.height(8.dp))
@@ -215,5 +227,8 @@ fun RetraceLabelScreen(
                 }
             }
         }
+    }
+    RtTagsSheet(ui.data?.tags.orEmpty(), marks, actions)
+    WoSnackbar(marks.message, actions.onMessageShown, bottom = 24.dp)
     }
 }

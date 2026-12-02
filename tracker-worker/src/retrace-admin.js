@@ -67,6 +67,7 @@ import { verifyRun, verifyView, verifyTick, QUEUE_REASON, QUEUE_SINCE } from './
 import { cleanLabel, KINDS, isoAt } from './retrace.js';
 import { nowCols, rowNow, nowCountsStmt, nowCountsRows, nowCounts, availRes } from './retrace-now.js';
 import { sourcesView, itemSource, setSources, effective, SOURCES, IN_SCOPE } from './retrace-source.js';
+import { listTags, marksFor, labelMarks, createTag, editTag, removeTag, setLabelTags, addNote, removeNote, taggedView, labelAt } from './retrace-tags.js';
 import { LAST_SWEEP, PASS_MIN, PER_PASS, QUEUE_ORDER, cachedProgress, unesc } from './retrace-core.js';
 
 // Movements with the WO behind a sales order (inv_so_wo) as `wo`: serial history leaves the WO number blank.
@@ -201,7 +202,7 @@ async function serialsRoute({ env, T, q, email, H, m, store }) {
   const item = clean(unesc(m[2]), 40);
   if (!item) return fail(400, 'item required', false);
   const group = q.get('group') || 'all';
-  if (!['all', 'in', 'wo', 'out', 'q', 'bad'].includes(group)) return fail(400, 'group: all, in, wo, out, q, bad', false);
+  if (!['all', 'in', 'wo', 'out', 'q', 'bad', 'tagged'].includes(group)) return fail(400, 'group: all, in, wo, out, q, bad, tagged', false);
   const days = q.get('days') ? int(q.get('days')) : null;
   if (q.get('days') && (days == null || days < 1 || days > 3650)) return fail(400, 'days: 1 to 3650', false);
   const since = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
@@ -217,14 +218,18 @@ async function serialsRoute({ env, T, q, email, H, m, store }) {
     T.prepare(`SELECT ${MV_COLS} FROM ${MV_FROM} WHERE m.store = ? AND m.item = ? AND m.label IS NULL ${since ? 'AND m.at >= ?' : ''} ORDER BY m.at DESC, m.id DESC LIMIT 50`).bind(...[store, item, since].filter((v) => v != null)),
     T.prepare(`SELECT COUNT(*) AS n FROM inv_movements m WHERE m.store = ? AND m.item = ? AND m.label IS NULL ${since ? 'AND m.at >= ?' : ''}`).bind(...[store, item, since].filter((v) => v != null)),
   ]);
-  const groups = { all: 0, in: 0, wo: 0, out: 0, q: 0, bad: 0 };
+  const groups = { all: 0, in: 0, wo: 0, out: 0, q: 0, bad: 0, tagged: 0 };
+  const marks = await marksFor(T, last.results.map((r) => r.klabel)); // retrace-tags.js: each serial's tags and how many notes
   const rows = last.results.map((r) => {
+    const mk = marks.get(r.klabel);
+    if (mk) groups.tagged++;
     const [now, g] = rowNow(r); // from the latest status-bearing movement, which may be older than the `last` shown (a consignment change)
     groups.all++; if (g) groups[g]++;
     return { label: r.klabel, now, group: g, serial_status: r.serial_status || null, wh_type: r.wh_type || null, wo: r.label_wo || null, po: r.label_po || null, moves: r.moves || 0,
+      tags: mk ? mk.tags : [], notes: mk ? mk.notes : 0,
       last: r.id == null ? null : { at: r.at, kind: r.kind, user: r.user, source: r.source, ref_type: r.ref_type, ref_id: r.ref_id, wo: r.wo, from_wh: r.from_wh, to_wh: r.to_wh, detail: r.detail } };
   });
-  const shown = group === 'all' ? rows : rows.filter((r) => r.group === group);
+  const shown = group === 'all' ? rows : group === 'tagged' ? rows.filter((r) => r.tags.length || r.notes) : rows.filter((r) => r.group === group);
   await H.log(env, email, 'retrace:serials', store, null, item);
   return json({ store, item, serials: shown.slice(offset, offset + limit), total: shown.length, groups, loose: loose.results, loose_total: looseN.results[0].n }, 200, false);
 }
@@ -241,7 +246,7 @@ async function labelRoute({ env, T, email, H, m, store }) {
   const lr = row.results[0] || null;
   let now = null;
   if (lr) { const [text, group] = rowNow(lr); now = { status: text, group }; delete lr.now_kind; delete lr.now_at; }
-  return json({ label: lr, now, movements: moves.results }, 200, false);
+  return json({ label: lr, now, movements: moves.results, marks: await labelMarks(T, label, email) }, 200, false);
 }
 
 // Items with movements at a store, most recent movement first (the page's item list).
@@ -381,6 +386,56 @@ function scopeOf(q, me, canSee) {
 }
 
 /*
+  Tags and research notes on serials (retrace-tags.js). Writes need the label seen at the store in the path; the tag list is shared by every store.
+    GET  /retrace/tags/:store                       → { tags: [{ id, name, color, n, here }] }   n: labels carrying it anywhere, here: the store's
+    POST /retrace/tags/:store/new { name, color }   → { tag, tags }   makes a tag (a name already listed answers that tag)
+    POST /retrace/tags/:store/:id { name?, color? } → { tags }        rename / recolour · POST …/:id/remove → { tags }   off the list and every label
+    GET  /retrace/tagged/:store?tag&limit&offset    → retrace-tags.js taggedView (the page's Tagged view)
+    POST /retrace/label/:store/:label/tags { add: [id], remove: [id] }   → { marks }
+    POST /retrace/label/:store/:label/notes { text }                      → { marks }
+    POST /retrace/label/:store/:label/notes/:id/remove                    → { marks }   its author only (developers: any)
+  GET /retrace/label/:store/:label answers `marks` ({ tags, notes: [{ id, text, by, at, store, own }] }) and /retrace/serials each serial's tags and notes.
+*/
+const caught = (fn) => async (c) => { try { return await fn(c); } catch (e) { if (e && e.status && e.status < 600 && e.status >= 400) return fail(e.status, e.message, false); throw e; } };
+const tagsRoute = caught(async ({ req, env, T, me, email, H, m, store }) => {
+  const id = m[2] && m[2] !== 'new' ? Number(m[2]) : null, act = m[3] || null;
+  if (req.method === 'GET') return json({ tags: await listTags(T, store) }, 200, false);
+  const b = act === 'remove' ? {} : await readJson(req, 2000), at = new Date().toISOString();
+  if (id == null) {
+    const tag = await createTag(T, b, email, at);
+    await H.log(env, email, 'retrace:tag-new', store, null, tag.name);
+    return json({ tag, tags: await listTags(T, store) }, 200, false);
+  }
+  if (act === 'remove') { await removeTag(T, id); await H.log(env, email, 'retrace:tag-remove', store, null, String(id)); }
+  else { await editTag(T, id, { name: b.name, color: b.color }); await H.log(env, email, 'retrace:tag-edit', store, null, String(id)); }
+  return json({ tags: await listTags(T, store) }, 200, false);
+});
+const taggedRoute = caught(async ({ T, q, store }) => {
+  const tag = q.get('tag') ? int(q.get('tag')) : null;
+  if (q.get('tag') && !(tag > 0)) return fail(400, 'tag: a tag id', false);
+  return json(await taggedView(T, store, { tag, limit: Math.min(int(q.get('limit')) || 200, 500), offset: int(q.get('offset')) || 0 }), 200, false);
+});
+const labelMarkRoute = caught(async ({ req, env, T, me, email, H, m, store }) => {
+  const label = cleanLabel(unesc(m[2]));
+  if (!label) return fail(400, 'not a label', false);
+  if (!(await labelAt(T, store, label))) return fail(404, 'label not seen at this store', false);
+  const at = new Date().toISOString();
+  if (m[3] === 'tags') {
+    const b = await readJson(req, 4000);
+    await setLabelTags(T, label, store, b, email, at);
+    await H.log(env, email, 'retrace:label-tags', store, null, label);
+  } else if (m[4]) {
+    await removeNote(T, label, Number(m[4]), email, !!me.owner, at);
+    await H.log(env, email, 'retrace:note-remove', store, null, label);
+  } else {
+    const b = await readJson(req, 12000);
+    await addNote(T, label, store, b.text, email, me.name || (email ? String(email).split('@')[0] : null), at);
+    await H.log(env, email, 'retrace:note', store, null, label);
+  }
+  return json({ marks: await labelMarks(T, label, email) }, 200, false);
+});
+
+/*
   The routes. re: the path. store: where the route's store comes from: 'path' (the first group), 'query' (?store=, required), or 'scope'
   for a cross-store route (scopeOf: ?store= or the person's stores, handed to the route as `s`). method(m): the method it answers to (GET
   when not given). retraceAdmin checks the method and the store before a route runs, so no route checks them again.
@@ -393,6 +448,9 @@ const ROUTES = [
   { re: /^\/retrace\/item\/(\d{1,6})\/([^/]{1,80})$/, store: 'path', run: itemRoute },
   { re: /^\/retrace\/serials\/(\d{1,6})\/([^/]{1,80})$/, store: 'path', run: serialsRoute },
   { re: /^\/retrace\/label\/(\d{1,6})\/([^/]{1,80})$/, store: 'path', run: labelRoute },
+  { re: /^\/retrace\/label\/(\d{1,6})\/([^/]{1,80})\/(tags|notes)(?:\/(\d{1,12})\/remove)?$/, store: 'path', method: (m) => (m[3] === 'tags' && m[4] ? 'none' : 'POST'), run: labelMarkRoute },
+  { re: /^\/retrace\/tags\/(\d{1,6})(?:\/(new|\d{1,12})(?:\/(remove))?)?$/, store: 'path', method: (m) => (m[2] ? 'POST' : 'GET'), run: tagsRoute },
+  { re: /^\/retrace\/tagged\/(\d{1,6})$/, store: 'path', run: taggedRoute },
   { re: /^\/retrace\/items$/, store: 'query', run: itemsRoute },
   { re: /^\/retrace\/search$/, store: 'scope', run: searchRoute },
   { re: /^\/retrace\/po\/(\d{1,6})\/([^/]{1,80})$/, store: 'path', run: poRoute },

@@ -10,6 +10,8 @@ import dev.aethernet.linkpearl.feature.retrace.RtItemResponse
 import dev.aethernet.linkpearl.feature.retrace.RtItemRow
 import dev.aethernet.linkpearl.feature.retrace.RtLabelHit
 import dev.aethernet.linkpearl.feature.retrace.RtLabelResponse
+import dev.aethernet.linkpearl.feature.retrace.RtNote
+import dev.aethernet.linkpearl.feature.retrace.RtTag
 import dev.aethernet.linkpearl.feature.retrace.RtLabelRow
 import dev.aethernet.linkpearl.feature.retrace.RtMovement
 import dev.aethernet.linkpearl.feature.retrace.RtPoRow
@@ -91,6 +93,11 @@ object RetraceSamples {
             mv("2026-11-10T14:12:00Z", "reserved", "wo", "700000014", "900101-0000000409"),
         ),
         movementsTotal = 5,
+        tags = listOf(RtTag(1, "Portal mismatch", "red"), RtTag(2, "Checked", "green")),
+        notes = listOf(
+            RtNote(2, "Counted in bin B4. Portal shows it reserved twice; the first work order was cancelled.", "Sample person", "2026-11-30T14:52:00Z"),
+            RtNote(1, "Moved between work orders.", "Counter phone", "2026-11-24T20:40:00Z"),
+        ),
     )
     fun labelUi() = RtDetailUi(stores = WoSamples.stores, view = LoadView.Ok, data = label)
 }

@@ -182,6 +182,7 @@ One label: what it is, where it stands and its movement timeline. `<label>` is t
 
 - `row`: `{ label, item, name, now, group, wo, po, salesOrder }`; `item`, `name`, `wo`, `po` and `salesOrder` (the `FSO…` sales order) are null when unknown. `row` is **null** when the tracker has movements for the label but no label row (rare); then there is no `now`, show the timeline only.
 - `movements`: the timeline **oldest to newest**, **at most the newest 300**; `movementsTotal` is the full count (when it is more than 300 the oldest ones are not returned). Each `{ at, kind, refType, refId, label }`.
+- `tags`: `[{ id, name, color }]` the tags people put on this serial; `notes`: `[{ id, text, by, at }]` its research notes, newest first (at most 100). Both `[]` when there are none (and on a tracker without the tag tables). See "Tags and research notes".
 - `404 {"error":"label not seen at this store"}` when there is neither a label row nor a movement. Labels are per store: a label of another store is `404` here too.
 
 ```
@@ -275,6 +276,16 @@ GET /v1/agents/m/retrace/pos?store=914&limit=3
   "next": "eyJhdCI6IjIwMjYtMTEtMTFUMDE6MDY6MDMuNDYwWiIsImlkIjoiVUJGUE8wMDAwMDAwMDEifQ"
 }
 ```
+
+## Tags and research notes
+
+Tags and notes on serials (Dec 2, 2026; `src/retrace-tags.js`, tests in `test/retrace-tags.test.mjs`). The tag list is shared by every store; tags and notes are keyed by the label alone, so a serial's research follows it to any store. They are what people wrote about a serial: a note's `by` is the person's name (admin site) or the phone's name (Linkpearl). This is the one place the Retrace answers carry free text or a name. Phone writes are recorded as `device:<id>` and logged.
+
+- `GET /v1/agents/m/retrace/tags?store=<id>` → `{ v, tags: [{ id, name, color, here }] }` A to Z; `here` = how many of the store's serials carry it. `color`: `red | amber | green | blue | purple | gray`.
+- `POST /v1/agents/m/retrace/tags { store, name, color }` → `{ tag: { id, name, color }, tags }` makes a tag (name: 1 to 40 characters). A name already listed (any case) answers that tag. `400` for a bad name or colour.
+- `POST /v1/agents/m/retrace/label/<store>/<label>/tags { add: [id], remove: [id] }` → `{ tags, notes }` (the label's, after). `400` for an unknown tag or more than 20 on one label.
+- `POST /v1/agents/m/retrace/label/<store>/<label>/notes { text }` → `{ tags, notes }`. Text: 1 to 2000 characters, line breaks kept.
+- Both label writes are `404 label not seen at this store` for a label the store has neither a row nor a movement for, `403` for another store's, `503` before the tables exist.
 
 ## Now: texts and groups
 
