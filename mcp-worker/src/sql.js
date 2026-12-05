@@ -119,6 +119,6 @@ const RETRACE_NOTES = 'Retrace caveats:\n'
   + 'snapshot rows are when Retrace first saw a label already sold, not when it sold (a backfill on 2026-10-24..28 put months of old sales on those days). '
   + 'Prefer 28 and 56 day windows.\n'
   + '- POs: mcp_inv_docs type \'po\', data JSON has info.pool (Default, JIT = for a work order, AUTO-ORDER = Portal\'s automatic safety-stock orders), lines[] and mergedInto. '
-  + 'AUTO-ORDER POs show Canceled because Portal merges them into another PO (mergedInto): count arrivals on that PO. Line outstanding = ordered - received - cancelled '
+  + 'AUTO-ORDER POs show Canceled because Portal merges them: their lines are split across the POs (Default and JIT) dated the same day as the mergedInto PO, which names only one of them, so match lines by item across all of those. Line outstanding = ordered - received - cancelled '
   + '(the line remaining field is unreliable). Old POs still in Backorder are mostly stale.\n'
   + '- Item source (Distro / MS / Other) is mcp_inv_item_source; price is the last PO line price; consignment Yes means paid when used.';
