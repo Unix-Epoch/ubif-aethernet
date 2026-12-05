@@ -92,9 +92,9 @@ await test('detail: sealed with the store key; plain part readable', async () =>
   const ch = await send(5003, 13, 'Ready for pickup', 99.5);
   assert.ok(ch.j.changes >= 2, 'cart change recorded: ' + ch.j.changes);
   assert.equal((await call('POST', '/v1/914/tracker/wo/5001', { hash: 'x', plain: plain(5001, 2, 'x'), sealed: 'not sealed' })).status, 400);
-  // Nothing readable about the customer anywhere in the database
+  // Nothing readable about the customer anywhere in the database (the whole phone number: a bare "555" turns up in random ciphertext)
   const dump = JSON.stringify((await env.TR.prepare('SELECT * FROM snapshots').all()).results) + JSON.stringify((await env.TR.prepare('SELECT * FROM workorders').all()).results) + JSON.stringify((await env.TR.prepare('SELECT * FROM changes').all()).results);
-  assert.ok(!/Jordan|555|Customer said/.test(dump), 'customer data leaked into the database');
+  assert.ok(!/Jordan|757-?555-?0100|Customer said/.test(dump), 'customer data leaked into the database');
 });
 
 let rows2;
