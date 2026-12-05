@@ -62,6 +62,8 @@
          is remembered (inv_ignored_labels), so touched / snapshot / movement / PO mentions of it never queue or store it again.
          Settling the baseline after a read is throttled (settleAfterHistory).
     POST /retrace/watch { movements, by }   up to WATCH_MAX movements the in-page watcher saw Portal write → { ok, added, rejected }
+    GET  /retrace/topup                    → { store, at, days, paused, lines: [{ item, name, used28, used56, available, reserved, onOrder, replacing, target, qty, price, skip }] }
+         what to order from Distro on top of Portal's auto-orders (src/retrace-topup.js, the rules at its top). Read only.
     GET  /retrace/cursor                   → { cursors: { sweepName: { value, at } }, baseline: { frozen, posKnown } }
     GET  /retrace/progress?seen=<done_at>  → { store, state: 'counting'|'gathering'|'done', pct, done_at, announce }   the client's read-only
          signal for a future manager popup (same key + store access as the rest). pct: 0–100 once the baseline is frozen, null

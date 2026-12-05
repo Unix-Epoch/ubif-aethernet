@@ -10,20 +10,26 @@ import { woSoldRoute } from './retrace-wo-parts.js';
 import { verifyAsk } from './retrace-verify.js';
 import { normalize, labelSnapshot, cleanLabel, hash53, isoAt, poState, mergePo, poSig, poEvents, poMovements, ignoredItem, IGNORED_ITEMS } from './retrace.js';
 import { sweepRefresh, vendorNeed } from './retrace-source.js';
+import { topup } from './retrace-topup.js';
+import { poDraftRoutes } from './po-drafts.js';
 import { CLAIM_MIN, COUNT_CAP, CURSOR_RE, LAST_SWEEP, LIMIT, MAX, NEED, NEED_CAP, NEED_MAX, NONE_404, NONE_RETRY_MS, PO_DATA_MAX, PO_NEED_CAP, PRUNE_BUYBACK, QUEUE_ORDER, SHORT_CAP, SO_NEED_CAP, SO_NONE_MAX, SO_NONE_MS, SWEEP_SOURCES, UNNAMED_CAP, WATCH_MAX, chunks, currentItem, healBaseline, insertMv, lc, listedWrite, movementStmts, nInt, nameBook, nameStmts, newOnly, progress, settle, settleAfterHistory, soWo, storeNo, tombs, touchLabel } from './retrace-core.js';
 
 // ------------------------------------------------------------------ store side
 // One function per route; the sweep (the collector's pass) is one function per kind of list it carries, further down.
 const STORE_ROUTES = {
   'GET /retrace/cursor': cursorRoute, 'GET /retrace/progress': progressRoute, 'POST /retrace/pass': passRoute,
-  'POST /retrace/watch': watchRoute, 'POST /retrace/history': historyRoute, 'POST /retrace/sweep': sweepRoute,
+  'GET /retrace/topup': topupRoute, 'POST /retrace/watch': watchRoute, 'POST /retrace/history': historyRoute, 'POST /retrace/sweep': sweepRoute,
 };
 export async function retraceStore(req, env, url, store, path) {
   const T = env.TR;
   if (path.startsWith('/retrace/wo-sold')) { const r = await woSoldRoute(req, T, store, path); if (r) return r; } // sold WOs' parts (retrace-wo-parts.js)
+  if (path.startsWith('/retrace/po-')) { const r = await poDraftRoutes(req, T, store, path); if (r) return r; } // draft POs (po-drafts.js)
   const run = STORE_ROUTES[req.method + ' ' + path];
   return run ? run({ req, env, url, T, store }) : fail(404, 'not found');
 }
+
+// The Top-up purchase order's list (src/retrace-topup.js). Read only.
+async function topupRoute({ T, store }) { return json(await topup(T, store)); }
 
 async function cursorRoute({ T, store }) {
   const r = await T.prepare('SELECT sweep, value, updated_at FROM inv_cursors WHERE store = ?').bind(store).all();

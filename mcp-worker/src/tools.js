@@ -1,5 +1,6 @@
 /*
-  The connector's tools. Read only. Plain data, plus work order notes (src/notes.js: masked, for people with "Can open sealed customer
+  The connector's tools. Read only, but for the owner-only draft PO tools (writes: true): they file a request that a person at the store
+  files from Portal (tracker-worker/src/po-drafts.js, src/69-topup.js), making or changing a Distro draft and never confirming it. Plain data, plus work order notes (src/notes.js: masked, for people with "Can open sealed customer
   details"; tools marked `details`). No customer record, no lookup by customer name or phone.
 
   Most tools are the phone API's own routes (tracker-worker/src/mobile-*.js, already tested and already free of customer details and
@@ -18,6 +19,8 @@ import { trendsApi } from '../../tracker-worker/src/mobile-trends.js';
 import { pricesApi } from '../../tracker-worker/src/mobile-prices.js';
 import { runQuery, queryDescription } from './sql.js';
 import { workOrderNotes, searchNotes } from './notes.js';
+import { topup } from '../../tracker-worker/src/retrace-topup.js';
+import { fileRequest, listRequests, MAX_LINES, MAX_QTY } from '../../tracker-worker/src/po-drafts.js';
 
 export const toolError = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -69,6 +72,8 @@ const STORE = { description: 'Store number. Defaults to the home store.', type: 
 const STORE_OR_ALL = { description: 'Store number, or "all" for every store you can see. Defaults to the home store.', oneOf: [{ type: 'integer' }, { type: 'string', enum: ['all'] }] };
 const LIMIT = { type: 'integer', minimum: 1, maximum: 100, description: 'Rows per page (default 25).' };
 const AFTER = { type: 'string', description: 'The "next" cursor from the previous page.' };
+const LINES = (min) => ({ type: 'array', maxItems: MAX_LINES, description: 'Lines: [{ item: item number, qty: ' + min + '-' + MAX_QTY + ' }].',
+  items: { type: 'object', properties: { item: { type: 'string', maxLength: 25 }, qty: { type: 'integer', minimum: min, maximum: MAX_QTY } }, required: ['item', 'qty'], additionalProperties: false } });
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 export const TOOLS = [
@@ -154,6 +159,44 @@ export const TOOLS = [
     run: (ctx, a) => phone(ctx, pricesApi, '/prices', { store: storeOf(ctx, a.store), q: a.device }),
   },
   {
+    name: 'topup_plan', title: 'Top-up plan', pages: ['retrace'],
+    description: 'What the store should order from Distro on top of Portal\'s own safety-stock auto-orders, for about 14 days of cover: '
+      + 'per part, use in 28 / 56 days, available, on order, reservations Portal has yet to replace, and qty. skip "jit" = rare and expensive, order per job; '
+      + '"not_filled" = Portal keeps asking and Distro never fills it. paused = in-scope items with no Distro / MS / Other source yet (left out).',
+    inputSchema: obj({ store: STORE }),
+    run: (ctx, a) => topup(ctx.env.TR, storeOf(ctx, a.store)),
+  },
+  {
+    name: 'draft_purchase_order', title: 'Make a draft Distro PO', pages: ['owner'], writes: true,
+    description: 'Files a request for a Distro draft purchase order with these lines (or, without lines, the top-up plan\'s lines that aren\'t skipped). '
+      + 'It waits until someone at the store files it in Portal (Create Purchase Order → AI order); check draft_requests for the PO number. It stays a draft: '
+      + 'a person confirms it in Portal, which is what sends it. Requests not filed in 2 hours expire.',
+    inputSchema: obj({ store: STORE, lines: LINES(1) }),
+    run: async (ctx, a) => {
+      const store = storeOf(ctx, a.store);
+      let lines = a.lines;
+      if (!lines) {
+        lines = (await topup(ctx.env.TR, store)).lines.filter((x) => !x.skip).map((x) => ({ item: x.item, qty: Math.min(x.qty, MAX_QTY) }));
+        if (!lines.length) throw toolError('the top-up plan has nothing to order');
+      }
+      return { request: await fileRequest(ctx.env.TR, store, { kind: 'create', lines }, ctx.who.email) };
+    },
+  },
+  {
+    name: 'edit_draft_purchase_order', title: 'Change a draft PO\'s lines', pages: ['owner'], writes: true,
+    description: 'Files a request to change the lines of a draft PO that Aethernet made: each item is set to qty (added if it isn\'t on the PO, '
+      + 'removed at 0); items not listed stay as they are. Only while the PO is still a draft. Filed in Portal like draft_purchase_order.',
+    inputSchema: obj({ store: STORE, po: { type: 'string', maxLength: 24, description: 'The draft PO number.' }, lines: LINES(0) }, ['po', 'lines']),
+    run: async (ctx, a) => ({ request: await fileRequest(ctx.env.TR, storeOf(ctx, a.store), { kind: 'edit', po: a.po, lines: a.lines }, ctx.who.email) }),
+  },
+  {
+    name: 'draft_requests', title: 'Draft PO requests', pages: ['owner'],
+    description: 'The store\'s recent draft PO requests, newest first: status (pending, working, done, failed, expired), the PO number once made, '
+      + 'and per line the qty Portal took next to the qty asked (Portal can cap a line at its max for the store).',
+    inputSchema: obj({ store: STORE }),
+    run: async (ctx, a) => ({ requests: await listRequests(ctx.env.TR, storeOf(ctx, a.store)) }),
+  },
+  {
     name: 'query', title: 'SQL query', pages: ['owner'],
     description: queryDescription(),
     inputSchema: obj({ sql: { type: 'string', maxLength: 8000 } }, ['sql']),
@@ -164,7 +207,7 @@ export const TOOLS = [
 export const allowed = (who, tool) => who.owner || (!tool.pages.includes('owner') && tool.pages.some((p) => who.pages.includes(p)) && (!tool.details || !!who.details));
 
 export const listFor = (who) => TOOLS.filter((t) => allowed(who, t)).map((t) => ({
-  name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true, openWorldHint: false },
+  name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: t.writes ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } : { readOnlyHint: true, openWorldHint: false },
 }));
 
 // Light argument check against the tool's schema (types, enums, required, no unknown keys); the routes check the rest.
@@ -181,7 +224,7 @@ export function checkArgs(tool, a) {
       if (t.type === 'integer') return Number.isInteger(v) || (typeof v === 'string' && /^\d{1,12}$/.test(v) && !t.enum);
       if (t.type === 'string') return typeof v === 'string' && (!t.enum || t.enum.includes(v)) && (!t.pattern || new RegExp(t.pattern).test(v)) && (!t.maxLength || v.length <= t.maxLength);
       if (t.type === 'boolean') return typeof v === 'boolean';
-      if (t.type === 'array') return Array.isArray(v) && v.every((x) => !t.items.enum || t.items.enum.includes(x));
+      if (t.type === 'array') return Array.isArray(v) && (!t.maxItems || v.length <= t.maxItems) && v.every((x) => (t.items.type === 'object' ? !!x && typeof x === 'object' && !Array.isArray(x) : !t.items.enum || t.items.enum.includes(x)));
       return false;
     });
     if (!ok) throw toolError('bad value for ' + k);

@@ -1,5 +1,5 @@
 /*
-  The Aethernet connector at mcp.aethersp.here: a read-only MCP server that AI clients (Claude, ChatGPT, Cursor, any MCP client) add as a
+  The Aethernet connector at mcp.aethersp.here: a read-only MCP server (but for the owner's draft PO requests, src/tools.js) that AI clients (Claude, ChatGPT, Cursor, any MCP client) add as a
   remote connector. It reads the tracker D1 (and Waymark's for store names and tags) that Aethernet already fills from store PCs; it never
   talks to Portal and never writes store data. The only rows it writes are its own OAuth clients / codes / tokens and access_log entries.
 
