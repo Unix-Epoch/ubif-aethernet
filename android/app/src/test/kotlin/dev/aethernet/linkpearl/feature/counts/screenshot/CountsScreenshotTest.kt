@@ -7,6 +7,9 @@ import dev.aethernet.linkpearl.feature.counts.CountScreen
 import dev.aethernet.linkpearl.feature.counts.CtItem
 import dev.aethernet.linkpearl.feature.counts.CtLand
 import dev.aethernet.linkpearl.feature.counts.CtOdd
+import dev.aethernet.linkpearl.feature.counts.CtScan
+import dev.aethernet.linkpearl.feature.counts.CtScanState
+import dev.aethernet.linkpearl.feature.counts.CtSet
 import dev.aethernet.linkpearl.feature.counts.CtUi
 import dev.aethernet.linkpearl.testing.Device
 import dev.aethernet.linkpearl.testing.shoot
@@ -16,7 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 
-/** Count's Lay of the Land at phone size, dark and light (a detail screen: no bottom bar). Fake data. Output `counts/<device>-land-<dark|light>.png`. */
+/** Count, scanning with Lay of the Land beside it, folded (phone) and unfolded (inner), dark and light. Fake data. Output `counts/<device>-count-<dark|light>.png`. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 class CountsScreenshotTest(private val device: Device, private val dark: Boolean) {
     @get:Rule val rule = createComposeRule()
@@ -24,7 +27,7 @@ class CountsScreenshotTest(private val device: Device, private val dark: Boolean
     companion object {
         @JvmStatic
         @Parameters(name = "{0} dark={1}")
-        fun params(): List<Array<Any>> = buildList { for (dark in listOf(true, false)) add(arrayOf(Device.Phone, dark)) }
+        fun params(): List<Array<Any>> = buildList { for (dark in listOf(true, false)) for (d in listOf(Device.Phone, Device.Inner)) add(arrayOf(d, dark)) }
 
         private fun item(id: String, name: String, group: String, device: String, counted: String) =
             CtItem(id, name, group, counted.indices.map { "$id-00000${1000 + it}" }, counted.map { it == '1' }, device)
@@ -42,9 +45,10 @@ class CountsScreenshotTest(private val device: Device, private val dark: Boolean
         )
     }
 
-    @Test fun render() = rule.shoot("counts", "land", device, dark) {
+    @Test fun render() = rule.shoot("counts", "count", device, dark) {
+        val scans = listOf(CtScan("176255-0000001001", CtScanState.Counted, "176255"), CtScan("176255-0000001000", CtScanState.Unexpected, "176255", "Scanned twice"))
         LpNavScaffold(selected = TopLevel.Retrace, onSelect = {}, showBar = false) {
-            CountScreen(CtUi.Scanning(land, emptyList(), pc = true, showLand = true))
+            CountScreen(CtUi.Scanning(land, scans, pc = true, set = CtSet(land.items[0], 1)))
         }
     }
 }

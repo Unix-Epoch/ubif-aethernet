@@ -42,7 +42,7 @@ fun CountsRoute(navigate: (String) -> Unit) {
     CountScreen(
         ui,
         CountActions(
-            onBack = { back?.onBackPressed() }, onCode = vm::onCode, onSnap = { codes -> codes.forEach(vm::onCode) }, onLand = vm::showLand,
+            onBack = { back?.onBackPressed() }, onCode = vm::onCode, onSnap = { codes -> codes.forEach(vm::onCode) },
             onItem = { item -> store()?.let { navigate(Routes.retraceItem(it, item)) } },
             onSerial = { item, serial -> store()?.let { navigate(Routes.retraceLabel(it, Counts.label(item, serial))) } },
         ),

@@ -18,8 +18,8 @@ data class CtSet(val item: CtItem, val current: Int)
 sealed interface CtUi {
     /** No count from the PC (opened without Join, or the PC stopped it). */
     data class None(val stopped: Boolean = false) : CtUi
-    /** [scans]: newest first. [pc]: the browser is connected. [set]: the item of the last scan that is an expected serial. [land]: Lay of the Land shown. */
-    data class Scanning(val land: CtLand, val scans: List<CtScan>, val pc: Boolean, val set: CtSet? = null, val showLand: Boolean = false) : CtUi {
+    /** [scans]: newest first. [pc]: the browser is connected. [set]: the item of the last scan that is an expected serial. */
+    data class Scanning(val land: CtLand, val scans: List<CtScan>, val pc: Boolean, val set: CtSet? = null) : CtUi {
         val sending get() = scans.count { it.state == CtScanState.Sending }
         val counted get() = scans.count { it.state == CtScanState.Counted }
     }
@@ -79,6 +79,4 @@ class CountViewModel(private val link: CountLink) : ViewModel() {
         _state.value = s.copy(set = set, scans = listOf(CtScan(code, CtScanState.Sending, found?.first?.itemId)) + s.scans.filterNot { it.code.equals(code, true) })
         link.scan(s.land.run, code)
     }
-
-    fun showLand(on: Boolean) = scanning { it.copy(showLand = on) }
 }

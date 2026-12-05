@@ -1,7 +1,11 @@
 package dev.aethernet.linkpearl.feature.counts
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableFloatStateOf
+import dev.aethernet.linkpearl.core.nav.HingeTwoPane
+import dev.aethernet.linkpearl.core.nav.LocalAdaptive
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
@@ -88,15 +92,16 @@ data class CountActions(
     val onBack: () -> Unit = {},
     val onCode: (String) -> Unit = {},
     val onSnap: (List<String>) -> Unit = {},
-    val onLand: (Boolean) -> Unit = {},
     val onItem: (String) -> Unit = {},
     val onSerial: (String?, String) -> Unit = { _, _ -> },
 )
 
 /**
- * Count, stateless: the PC's inventory count, scanned here. [camera] draws the viewfinder (null = typing only). Each scan shows its
- * item's set (every serial Portal expects of it, the counted ones marked) and the browser's answer; Lay of the Land shows what is
- * still missing and what Portal didn't expect. A long press on an item or a serial anywhere opens it in Retrace.
+ * Count, stateless: the PC's inventory count, scanned here, with Lay of the Land on screen at the same time. [camera] draws the
+ * viewfinder (null = typing only). One pane (folded): the camera and the latest scans above a divider, Lay of the Land below it
+ * with the scanned item's set first; dragging the divider up shrinks the camera and shows Lay of the Land's search, categories and
+ * sort. Two panes (unfolded): scanning on one side of the fold, Lay of the Land on the other. A long press on an item or a serial
+ * anywhere opens it in Retrace.
  */
 @Composable
 fun CountScreen(
@@ -105,38 +110,131 @@ fun CountScreen(
     modifier: Modifier = Modifier,
     camera: (@Composable (onCode: (String) -> Unit, snap: CameraSnap) -> Unit)? = null,
 ) {
-    val c = Lp.colors
-    val navInset = LocalNavInset.current
     // Snap: the last photo, shown in place of the camera until Done; [again] takes the next one as soon as the camera is back.
     var snap by remember { mutableStateOf<Snap?>(null) }
     var again by remember { mutableStateOf(false) }
     if (state !is CtUi.Scanning && snap != null) snap = null
     val cameraSnap = CameraSnap({ s -> again = false; snap = s; actions.onSnap(s.values) }, again)
     var typing by remember { mutableStateOf(camera == null) }
-    val land = (state as? CtUi.Scanning)?.showLand == true
-    BackHandler(enabled = land) { actions.onLand(false) }
-    Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = LpSpacing.Gutter - 4.dp, end = LpSpacing.Gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            LpIconButton(LpIcons.Back, "Back", { if (land) actions.onLand(false) else actions.onBack() }, Modifier.padding(end = 4.dp))
-            Text(if (land) "Lay of the Land" else "Count", style = LpType.Screen, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
-            if (state is CtUi.Scanning && !land) ProgressChip("${Fmt.count(state.land.scanned)} / ${Fmt.count(state.land.expected)}") { PcBadge(state.pc) }
+    val bottom = Modifier.padding(horizontal = LpSpacing.Gutter).padding(bottom = 16.dp + LocalNavInset.current)
+    val snapButtons: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlineButton("Snap again", null, { snap = null; again = true }, Modifier.weight(1f))
+            PillButton("Done", { snap = null }, Modifier.weight(1f))
         }
-        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
-            when (state) {
-                is CtUi.None -> StateMessage(if (state.stopped) "Stopped on the PC" else "No count from the PC", icon = LpIcons.Link, modifier = Modifier.fillMaxWidth().padding(top = 40.dp))
-                is CtUi.Scanning -> if (land) LandBody(state.land, actions) else ScanBody(state, actions, camera, typing, { typing = it }, snap, cameraSnap)
+    }
+    if (state !is CtUi.Scanning) {
+        Column(modifier.fillMaxSize()) {
+            TopBar("Count", actions.onBack)
+            StateMessage(if ((state as CtUi.None).stopped) "Stopped on the PC" else "No count from the PC", icon = LpIcons.Link,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LpSpacing.Gutter).padding(top = 40.dp))
+        }
+        return
+    }
+    val chip: @Composable () -> Unit = { ProgressChip("${Fmt.count(state.land.scanned)} / ${Fmt.count(state.land.expected)}") { PcBadge(state.pc) } }
+    if (LocalAdaptive.current.isTwoPane) HingeTwoPane(
+        first = {
+            Column(Modifier.fillMaxSize()) {
+                TopBar("Count", actions.onBack, chip)
+                Column(Modifier.weight(1f).fillMaxWidth().then(bottom), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
+                    ScanBody(state, actions, camera, typing, { typing = it }, snap, cameraSnap)
+                    if (snap != null) snapButtons()
+                }
+            }
+        },
+        second = {
+            Column(Modifier.fillMaxSize()) {
+                TopBar("Lay of the Land", null)
+                Column(Modifier.weight(1f).fillMaxWidth().then(bottom), verticalArrangement = Arrangement.spacedBy(LpSpacing.M)) {
+                    LandBody(state.land, actions, tools = true, hot = state.set?.item?.itemId)
+                }
+            }
+        },
+        modifier = modifier.fillMaxSize(),
+    ) else Column(modifier.fillMaxSize()) {
+        TopBar("Count", actions.onBack, chip)
+        FoldedBody(state, actions, camera, typing, { typing = it }, snap, cameraSnap, Modifier.weight(1f).padding(bottom = if (snap != null) 0.dp else 16.dp + LocalNavInset.current))
+        if (snap != null) Box(bottom) { snapButtons() }
+    }
+}
+
+@Composable
+private fun TopBar(title: String, onBack: (() -> Unit)?, end: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack != null) LpSpacing.Gutter - 4.dp else LpSpacing.Gutter, end = LpSpacing.Gutter, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) LpIconButton(LpIcons.Back, "Back", onBack, Modifier.padding(end = 4.dp))
+        Text(title, style = LpType.Screen, color = Lp.colors.fg, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
+        end?.invoke()
+    }
+}
+
+/** The camera's height on one pane: with the divider down, and dragged up. */
+private val CAM_DOWN = 140.dp
+private val CAM_UP = 88.dp
+
+/**
+ * One pane: the camera (or a Snap's photo) and the latest scans, a divider, then Lay of the Land. Dragging the divider up (or
+ * tapping it) shrinks the camera to a strip, keeps only the newest scan, and shows Lay of the Land's search, categories and sort.
+ */
+@Composable
+private fun FoldedBody(
+    s: CtUi.Scanning, actions: CountActions, camera: (@Composable ((String) -> Unit, CameraSnap) -> Unit)?, typing: Boolean,
+    onTyping: (Boolean) -> Unit, snap: Snap?, cameraSnap: CameraSnap, modifier: Modifier,
+) {
+    var up by rememberSaveable { mutableStateOf(false) }
+    val haptics = rememberHaptics()
+    val last = s.scans.firstOrNull()
+    LaunchedEffect(last?.code, last?.state) {
+        when (last?.state) { CtScanState.Counted -> haptics.confirm(); CtScanState.Unexpected, CtScanState.Failed -> haptics.reject(); else -> {} }
+    }
+    val camH = if (up) CAM_UP else CAM_DOWN
+    Column(modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (snap != null) {
+                val look = snapLook(s)
+                SnapPhoto(snap, look, Modifier.fillMaxWidth().height(camH).clip(LpShapes.Card))
+                SnapSummary(snap, look, good = "counted", other = "sending")
+            } else ScanInput(typing, onTyping, s.scans.size, { actions.onCode(it) }, "Scan serial",
+                camera?.let { cam -> { cam({ actions.onCode(it) }, cameraSnap) } }, cameraHeight = camH)
+            if (last?.state == CtScanState.Failed) Message(last.note ?: "Couldn't count", last.code, bad = true)
+            if (!s.pc && s.sending > 0) Message("PC offline · ${Fmt.count(s.sending)} waiting", null, bad = true)
+            s.scans.take(if (up) 1 else 2).forEach { scan ->
+                ScanRow(scan, s.pc, Modifier.longPress("Open in Retrace") { actions.onSerial(scan.itemId, scan.code) }, compact = true)
             }
         }
-        if (state is CtUi.Scanning) Row(
-            Modifier.fillMaxWidth().padding(horizontal = LpSpacing.Gutter).padding(top = 8.dp, bottom = 16.dp + navInset),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (land) PillButton("Scan", { actions.onLand(false) }, Modifier.weight(1f))
-            else if (snap != null) {
-                OutlineButton("Snap again", null, { snap = null; again = true }, Modifier.weight(1f))
-                PillButton("Done", { snap = null }, Modifier.weight(1f))
-            } else PillButton("Lay of the Land", { actions.onLand(true) }, Modifier.weight(1f))
+        ScanDivider(up) { up = it }
+        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LpSpacing.Gutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LandBody(s.land, actions, tools = up, pinned = if (snap == null) s.set else null)
         }
+    }
+}
+
+/** The divider between scanning and Lay of the Land: drag (or tap) it up or down. */
+@Composable
+private fun ScanDivider(up: Boolean, onUp: (Boolean) -> Unit) {
+    var dragged by remember { mutableFloatStateOf(0f) }
+    Box(
+        Modifier.fillMaxWidth().height(28.dp)
+            .pointerInput(up) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragged = 0f },
+                    onDragEnd = { if (dragged < -24f) onUp(true) else if (dragged > 24f) onUp(false) },
+                ) { _, dy -> dragged += dy }
+            }
+            .clickable(role = Role.Button, onClickLabel = if (up) "Show more camera" else "Show more of Lay of the Land") { onUp(!up) },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(width = 40.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(Lp.colors.outline)) }
+}
+
+/** How a Snap's codes look: counted (or already counted) green, unexpected or failed red, still on its way dashed. */
+private fun snapLook(s: CtUi.Scanning): (String) -> SnapLook = { code ->
+    when (s.scans.firstOrNull { it.code.equals(code, true) }?.state) {
+        CtScanState.Counted -> SnapLook.Good
+        CtScanState.Unexpected, CtScanState.Failed -> SnapLook.Bad
+        CtScanState.Sending -> SnapLook.Other
+        null -> s.land.find(code)?.let { (item, k) -> if (item.counted.getOrElse(k) { false }) SnapLook.Good else null } ?: SnapLook.Other
     }
 }
 
@@ -161,15 +259,7 @@ private fun ColumnScope.ScanBody(
         when (last?.state) { CtScanState.Counted -> haptics.confirm(); CtScanState.Unexpected, CtScanState.Failed -> haptics.reject(); else -> {} }
     }
     if (snap != null) {
-        // Counted (or already counted) green, unexpected or failed red, still on its way dashed.
-        val look = { code: String ->
-            when (s.scans.firstOrNull { it.code.equals(code, true) }?.state) {
-                CtScanState.Counted -> SnapLook.Good
-                CtScanState.Unexpected, CtScanState.Failed -> SnapLook.Bad
-                CtScanState.Sending -> SnapLook.Other
-                null -> s.land.find(code)?.let { (item, k) -> if (item.counted.getOrElse(k) { false }) SnapLook.Good else null } ?: SnapLook.Other
-            }
-        }
+        val look = snapLook(s)
         SnapPhoto(snap, look, Modifier.fillMaxWidth().height(260.dp).clip(LpShapes.Card))
         SnapSummary(snap, look, good = "counted", other = "sending")
     } else ScanInput(typing, onTyping, s.scans.size, { actions.onCode(it) }, "Scan serial", camera?.let { cam -> { cam({ actions.onCode(it) }, cameraSnap) } })
@@ -226,10 +316,10 @@ private fun SerialChip(serial: String, look: SerialLook, modifier: Modifier = Mo
 }
 
 @Composable
-private fun ScanRow(scan: CtScan, pc: Boolean, modifier: Modifier = Modifier) {
+private fun ScanRow(scan: CtScan, pc: Boolean, modifier: Modifier = Modifier, compact: Boolean = false) {
     val c = Lp.colors
     Row(
-        modifier.fillMaxWidth().clip(LpShapes.Card).background(c.surf3).padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().clip(LpShapes.Card).background(c.surf3).padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f)) {
@@ -247,8 +337,12 @@ private fun ScanRow(scan: CtScan, pc: Boolean, modifier: Modifier = Modifier) {
 
 // ---------------------------------------------------------------- Lay of the Land
 
+/**
+ * Lay of the Land. [tools]: search, categories and sort (without them, the list alone). [pinned]: the scanned item's set, shown
+ * first with every serial (counted, missing, the one just scanned). [hot]: an item to highlight in the list.
+ */
 @Composable
-private fun ColumnScope.LandBody(land: CtLand, actions: CountActions) {
+private fun ColumnScope.LandBody(land: CtLand, actions: CountActions, tools: Boolean = true, pinned: CtSet? = null, hot: String? = null) {
     val c = Lp.colors
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -264,18 +358,25 @@ private fun ColumnScope.LandBody(land: CtLand, actions: CountActions) {
     LpSegmented(listOf("Missing", "Unexpected"), tab, { tab = it }, Modifier.fillMaxWidth())
     val cats = remember(land) { Land.categories(land) }
     val catOn = cat?.takeIf { g -> cats.any { it.first == g } } // a category with nothing left missing drops back to All
-    val rows = remember(land, tab, query, catOn, sort) { if (tab == 0) Land.missing(land, catOn, query, sort) else Land.unexpected(land, query) }
+    // Without the tools, the search and category don't apply (the sort, kept from before, does).
+    val q = if (tools) query else ""
+    val catUsed = if (tools) catOn else null
+    val pin = pinned?.takeIf { tab == 0 }
+    val rows = remember(land, tab, q, catUsed, sort, pin?.item?.itemId) {
+        (if (tab == 0) Land.missing(land, catUsed, q, sort) else Land.unexpected(land, q)).filter { (it as? CtRow.Entry)?.item?.itemId.let { id -> id == null || id != pin?.item?.itemId } }
+    }
     val entries = rows.filterIsInstance<CtRow.Entry>()
     val anyClosed = entries.any { open[it.key] != true }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(key = "search") { SearchField(query, unlocked = true, onQuery = { query = it }, onClear = { query = "" }, onUnlock = {}, placeholder = "Serial or item") }
-        if (tab == 0 && cats.isNotEmpty()) item(key = "cats") {
+        if (pin != null) item(key = "set") { SetEntry(pin, actions) }
+        if (tools) item(key = "search") { SearchField(query, unlocked = true, onQuery = { query = it }, onClear = { query = "" }, onUnlock = {}, placeholder = "Serial or item") }
+        if (tools && tab == 0 && cats.isNotEmpty()) item(key = "cats") {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip("All", land.missing, catOn == null) { cat = null }
                 cats.forEach { (g, n) -> FilterChip(g, n, catOn == g) { cat = if (catOn == g) null else g } }
             }
         }
-        if (entries.isNotEmpty() || tab == 0) item(key = "tools") {
+        if (tools && (entries.isNotEmpty() || tab == 0)) item(key = "tools") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (tab == 0) SortControl(sort) { sort = it }
                 Spacer(Modifier.weight(1f))
@@ -284,7 +385,7 @@ private fun ColumnScope.LandBody(land: CtLand, actions: CountActions) {
                         .wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp))
             }
         }
-        if (entries.isEmpty()) item(key = "empty") {
+        if (entries.isEmpty() && pin == null) item(key = "empty") {
             StateMessage(
                 when { tab == 0 && land.items.none { it.missing.isNotEmpty() } -> "Every expected serial has been scanned"; tab == 1 && land.odd.isEmpty() -> "No unexpected scans"; else -> "Nothing matches" },
                 Modifier.fillMaxWidth().padding(top = 24.dp),
@@ -297,7 +398,7 @@ private fun ColumnScope.LandBody(land: CtLand, actions: CountActions) {
                 is CtRow.Entry -> {
                     val item = row.item
                     Group(row.title, row.group, row.total, row.shown, open[row.key] == true, { open[row.key] = open[row.key] != true },
-                        item?.let { { actions.onItem(it.itemId) } }) { serial -> actions.onSerial(item?.itemId, serial) }
+                        item?.let { { actions.onItem(it.itemId) } }, hot = item != null && item.itemId == hot) { serial -> actions.onSerial(item?.itemId, serial) }
                 }
             }
         }
@@ -343,10 +444,13 @@ private fun Stat(label: String, value: Int, bad: Boolean, modifier: Modifier = M
  * long press on the title, to open it in Retrace.
  */
 @Composable
-private fun Group(title: String, group: String?, count: String, serials: List<String>, expanded: Boolean, onToggle: () -> Unit, onLong: (() -> Unit)?, onSerial: (String) -> Unit) {
+private fun Group(
+    title: String, group: String?, count: String, serials: List<String>, expanded: Boolean, onToggle: () -> Unit, onLong: (() -> Unit)?,
+    hot: Boolean = false, onSerial: (String) -> Unit,
+) {
     val c = Lp.colors
     val haptic = LocalHapticFeedback.current
-    Column(Modifier.fillMaxWidth().clip(LpShapes.Card).background(c.surf3).padding(horizontal = 14.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().clip(LpShapes.Card).background(if (hot) c.accSoft else c.surf3).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(
             Modifier.fillMaxWidth()
                 .pointerInput(onLong, onToggle) {
@@ -368,6 +472,28 @@ private fun Group(title: String, group: String?, count: String, serials: List<St
         }
         if (expanded) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             serials.forEach { serial -> SerialChip(serial, SerialLook.Plain, Modifier.longPress("Open in Retrace") { onSerial(serial) }) }
+        }
+    }
+}
+
+/** The scanned item's set at the top of Lay of the Land (one pane): every serial, counted ones green, the one just scanned in the accent colour. */
+@Composable
+private fun SetEntry(set: CtSet, actions: CountActions) {
+    val c = Lp.colors
+    val item = set.item
+    Column(Modifier.fillMaxWidth().clip(LpShapes.Card).background(c.accSoft).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth().longPress("Open in Retrace") { actions.onItem(item.itemId) }, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(item.name.ifBlank { item.itemId }, style = LpType.BodyStrong, color = c.fg)
+                if (item.group.isNotBlank()) Text(item.group, style = LpType.Caption, color = c.soft, maxLines = 1)
+            }
+            Text("${Fmt.count(item.missing.size)} of ${Fmt.count(item.serials.size)}", style = LpType.Chip, color = c.soft, maxLines = 1)
+        }
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item.serials.forEachIndexed { k, serial ->
+                SerialChip(serial, if (k == set.current) SerialLook.Now else if (item.counted.getOrElse(k) { false }) SerialLook.Counted else SerialLook.Missing,
+                    Modifier.longPress("Open in Retrace") { actions.onSerial(item.itemId, serial) })
+            }
         }
     }
 }
