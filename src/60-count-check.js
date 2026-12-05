@@ -24,7 +24,8 @@
   unexpected (newly in one of Portal's buckets), or failed when neither shows in 12 s.
   Messages (sealed):
     PC → phone  counts.land    { run, v, count, store, stats: [expected, scanned, missing, unexpected], odd?, part, parts, items }
-                               items: [[itemId, name, group, [serial, …], counted]]  counted: '1' / '0' per serial, in order
+                               items: [[itemId, name, group, [serial, …], counted, device]]  counted: '1' / '0' per serial, in order;
+                                 device: deviceOf(name), '' when the name names none
                                odd (part 0 only): [[serial, bucket], …] the unexpected scans, at most 300
                 counts.result  { run, code, state: counted | unexpected | failed, itemId?, bucket?, message? }
                 counts.end     { run }
@@ -45,9 +46,49 @@ AE.shard({
       invalidformat: 'Not a serial (barcode, item number, date…)',
       duplicate: 'Scanned twice',
     };
+    // The device an item is for, read from its name ("Samsung Galaxy S25 Ultra Back Glass, …" → "Galaxy S25 Ultra"); '' when it names none.
+    const deviceOf = (() => {
+      const cap = (s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      const sp = (s) => (s ? ' ' + s : '');
+      const RULES = [
+        // iPhone 15 Pro Max, iPhone 6s Plus, iPhone 16e, iPhone XS Max, iPhone SE22 (SE 2022), iPhone Air
+        [/\biphone\s*(\d{1,2}[se]?(?!\d)|xs|xr|x|se\s*(?:20(?=\d{2}))?(\d{2})?|air)(?:\s+(pro\s*max|pro|plus|max|mini))?(?![a-z0-9])/i, (m) => {
+          const base = /^se/i.test(m[1]) ? 'SE' + sp(m[2] && '20' + m[2]) : /^\d/.test(m[1]) ? m[1].toLowerCase() : /^air$/i.test(m[1]) ? 'Air' : m[1].toUpperCase();
+          return 'iPhone ' + base + sp(m[3] && cap(m[3].replace(/\s+/g, ' ')));
+        }],
+        // iPad Pro 11, iPad Air 4, iPad Mini 2/3, iPad 10.2
+        [/\bipad\s*(pro|air|mini)?\s*(\d+(?:\.\d)?(?:\/\d+)*)?(?![a-z0-9])/i, (m) => 'iPad' + sp(m[1] && cap(m[1])) + sp(m[2])],
+        [/\bipod\s+(touch|classic|nano)/i, (m) => 'iPod ' + cap(m[1])],
+        // Galaxy Z Fold 7, Galaxy Z Flip 7 FE, Galaxy Fold (the first)
+        [/\b(?:samsung\s+)?galaxy\s+(z\s*)?(fold|flip)\s*(\d+)?(?:\s+(fe|ultra))?(?![a-z0-9])/i,
+          (m) => 'Galaxy ' + (m[1] || m[3] || /flip/i.test(m[2]) ? 'Z ' : '') + cap(m[2]) + sp(m[3]) + sp(m[4] && (/fe/i.test(m[4]) ? 'FE' : 'Ultra'))],
+        // Galaxy S24 Ultra, Galaxy A37 5G, Galaxy Note 20 Ultra, Galaxy Tab S9 (5G kept on the A series only: there it is a different phone)
+        [/\b(?:samsung\s+(?:galaxy\s+)?|galaxy\s+)(tab\s*[as]?\d+[a-z]?|note\s*\d+|[sam]\d{1,3}[a-z]?)(?:\s+(ultra|plus|\+|fe|edge|lite))?(\s+5g)?(?![a-z0-9])/i, (m) => {
+          const model = m[1].replace(/^tab\s*/i, 'Tab ').replace(/^note\s*/i, 'Note ').replace(/^(Tab )?([a-z])(\d)/i, (_, t, l, d) => (t || '') + l.toUpperCase() + d).replace(/(\d)([a-z])$/i, (_, d, l) => d + l.toLowerCase());
+          const mod = m[2] && (m[2] === '+' ? 'Plus' : /fe/i.test(m[2]) ? 'FE' : cap(m[2]));
+          return 'Galaxy ' + model + sp(mod) + (m[3] && /^A/.test(model) ? ' 5G' : '');
+        }],
+        // Pixel 9 Pro XL, Pixel 9a, Pixel 10 Pro Fold, Pixel Fold
+        [/\bpixel\s*(\d+a?|fold)(?:\s+(pro\s*fold|pro\s*xl|pro|xl))?(?![a-z0-9])/i,
+          (m) => 'Pixel ' + (/fold/i.test(m[1]) ? 'Fold' : m[1].toLowerCase()) + sp(m[2] && cap(m[2].replace(/\s+/g, ' ')).replace('Xl', 'XL'))],
+        [/\bmoto(?:rola)?\s+(?:moto\s+)?(razr|edge|g\s*stylus|g\s*power|g\d*)(?![a-z])/i, (m) => 'Moto ' + cap(m[1].replace(/\s+/g, ' ')).replace(/^G(?=\d)/, 'G')],
+        [/\b(?:nintendo\s+)?switch(?:\s+(lite|oled|2))?(?![a-z0-9])/i, (m) => 'Nintendo Switch' + sp(m[1] && (/lite/i.test(m[1]) ? 'Lite' : m[1].toUpperCase()))],
+        [/\b(?:playstation|ps)\s*(\d)?(?![a-z0-9])/i, (m) => 'PlayStation' + sp(m[1])],
+        [/\bxbox(?:\s+(one|series)(?:\s+([sx]))?)?(?![a-z])/i, (m) => 'Xbox' + sp(m[1] && cap(m[1])) + sp(m[2] && m[2].toUpperCase())],
+        [/\bapple\s+watch(?:\s+(series\s*\d+|se|ultra\s*\d*))?/i, (m) => 'Apple Watch' + sp(m[1] && cap(m[1].replace(/\s+/g, ' ')))],
+        [/\bmacbook(?:\s+(pro|air))?/i, (m) => 'MacBook' + sp(m[1] && cap(m[1]))],
+      ];
+      return (name) => {
+        const s = String(name || '');
+        let best = null;
+        for (const [re, fmt] of RULES) { const m = s.match(re); if (m && (!best || m.index < best.i)) best = { i: m.index, d: fmt(m) }; }
+        return best ? best.d : '';
+      };
+    })();
+    const byDevice = (a, b) => (!a.device - !b.device) || a.device.localeCompare(b.device, undefined, { numeric: true, sensitivity: 'base' });
     let state = null;   // { id, status: 'loading'|'ready'|'error', data, error, at }
     let loadingFor = null, tab = 'missing', query = '';
-    let cat = 'all', sortBy = 'missing';         // category filter + sort (Missing tab)
+    let cat = 'all', sortBy = 'missing';         // category filter + sort (Missing tab): missing, name, category, device
     const open = new Set();                      // expanded entries ("item:<id>" / "bucket:<id>"); collapsed by default
 
     document.head.append(h('style', null, `
@@ -151,7 +192,7 @@ AE.shard({
         if (n === 0) miss = l.SerialNumbers.slice();
         else if (n >= l.SerialNumbers.length) miss = [];
         else { const got = new Set(listOf(String(l.ItemId)).map((x) => x.SerialNumber)); miss = l.SerialNumbers.filter((x) => !got.has(x)); }
-        if (miss.length) missing.push({ itemId: String(l.ItemId), name: l.ItemName, group: l.ItemGroup, expected: l.SerialNumbers.length, missing: miss.sort() });
+        if (miss.length) missing.push({ itemId: String(l.ItemId), name: l.ItemName, group: l.ItemGroup, device: deviceOf(l.ItemName), expected: l.SerialNumbers.length, missing: miss.sort() });
       }
       missing.sort((a, b) => b.missing.length - a.missing.length || a.name.localeCompare(b.name));
       const unexpected = [];
@@ -222,7 +263,7 @@ AE.shard({
       const miss = new Map(state.data.missing.map((m) => [m.itemId, new Set(m.missing)]));
       return linesOf().map((l) => {
         const m = miss.get(String(l.ItemId)), ss = (l.SerialNumbers || []).map(String);
-        return [String(l.ItemId), l.ItemName || '', l.ItemGroup || '', ss, ss.map((x) => (m && m.has(x) ? '0' : '1')).join('')];
+        return [String(l.ItemId), l.ItemName || '', l.ItemGroup || '', ss, ss.map((x) => (m && m.has(x) ? '0' : '1')).join(''), deviceOf(l.ItemName)];
       });
     }
     // force: send even if the phone is away (it waits on the relay); otherwise only the newest, once the phone is connected.
@@ -321,7 +362,7 @@ AE.shard({
       AE.linkshell.on('counts.join', (b) => { if (phone.run && b && b.run === phone.run) sendLand(true); });
       AE.linkshell.onState((st) => { if (st.peer && phone.dirty) sendLand(); });
     }
-    this._test = { phone, load, phoneStart, phoneEnd, same, state: () => state }; // for test-client/count-scan.mjs
+    this._test = { phone, load, phoneStart, phoneEnd, same, deviceOf, state: () => state }; // for test-client/count-scan.mjs
 
     function render() {
       const id = countId();
@@ -357,9 +398,9 @@ AE.shard({
     };
     function download(d, id) {
       const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-      const lines = [['Status', 'Serial', 'Item ID', 'Item', 'Group', 'Scanned by', 'Scanned at'].join(',')];
-      for (const m of d.missing) for (const s of m.missing) lines.push(['Missing', s, m.itemId, m.name, m.group, '', ''].map(q).join(','));
-      for (const u of d.unexpected) lines.push(['Unexpected: ' + BUCKETS[u.bucket], u.serial, '', '', '', u.by, u.at].map(q).join(','));
+      const lines = [['Status', 'Serial', 'Item ID', 'Item', 'Group', 'Device', 'Scanned by', 'Scanned at'].join(',')];
+      for (const m of d.missing) for (const s of m.missing) lines.push(['Missing', s, m.itemId, m.name, m.group, m.device, '', ''].map(q).join(','));
+      for (const u of d.unexpected) lines.push(['Unexpected: ' + BUCKETS[u.bucket], u.serial, '', '', '', '', u.by, u.at].map(q).join(','));
       const a = h('a', { href: URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })), download: id + '-variance.csv' });
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     }
@@ -428,25 +469,29 @@ AE.shard({
         if (cat !== 'all' && !byCat.has(cat)) cat = 'all';
         const items = d.missing
           .filter((m) => cat === 'all' || (m.group || 'Other') === cat)
-          .map((m) => ({ ...m, shown: hit(m.name, m.itemId, m.group) ? m.missing : m.missing.filter((x) => hit(x)) }))
+          .map((m) => ({ ...m, shown: hit(m.name, m.itemId, m.group, m.device) ? m.missing : m.missing.filter((x) => hit(x)) }))
           .filter((m) => m.shown.length)
           .sort(sortBy === 'name' ? (a, b) => a.name.localeCompare(b.name)
             : sortBy === 'category' ? (a, b) => (a.group || '').localeCompare(b.group || '') || b.missing.length - a.missing.length || a.name.localeCompare(b.name)
-              : (a, b) => b.missing.length - a.missing.length || a.name.localeCompare(b.name));
+              : sortBy === 'device' ? (a, b) => byDevice(a, b) || b.missing.length - a.missing.length || a.name.localeCompare(b.name)
+                : (a, b) => b.missing.length - a.missing.length || a.name.localeCompare(b.name));
         shownMissing = items.flatMap((m) => m.shown);
         const keys = items.map((m) => 'item:' + m.itemId);
         const anyClosed = keys.some((k) => !open.has(k));
         const sortSel = h('select', { 'aria-label': 'Sort', onchange: (e) => { sortBy = e.target.value; renderPanel(); giveBackFocus(); } },
-          [['missing', 'Most missing first'], ['name', 'Item name A–Z'], ['category', 'By category']].map(([v, l]) => { const o = h('option', { value: v }, l); o.selected = v === sortBy; return o; }));
+          [['missing', 'Most missing first'], ['name', 'Item name A–Z'], ['category', 'By category'], ['device', 'By device']].map(([v, l]) => { const o = h('option', { value: v }, l); o.selected = v === sortBy; return o; }));
         controls = h('div', { class: 'cats' },
           h('button', { type: 'button', class: 'cat' + (cat === 'all' ? ' on' : ''), onclick: () => { cat = 'all'; renderPanel(); } }, 'All ' + d.missingCount.toLocaleString()),
           cats.map(([c, n]) => h('button', { type: 'button', class: 'cat' + (cat === c ? ' on' : ''), onclick: () => { cat = cat === c ? 'all' : c; renderPanel(); p.querySelector('.list').scrollTop = 0; } }, c + ' ' + n.toLocaleString())),
           sortSel,
           h('button', { type: 'button', class: 'sg-btn', onclick: () => setAll(keys, anyClosed) }, anyClosed ? 'Expand all' : 'Collapse all'));
+        const byDev = new Map();
+        if (sortBy === 'device') for (const m of items) byDev.set(m.device, (byDev.get(m.device) || 0) + m.missing.length);
         const rows = [];
         let lastGroup = null;
         for (const m of items) {
           if (sortBy === 'category' && m.group !== lastGroup) { lastGroup = m.group; rows.push(h('div', { class: 'section' }, (m.group || 'Other') + ' · ' + (byCat.get(m.group || 'Other') || 0) + ' missing')); }
+          if (sortBy === 'device' && m.device !== lastGroup) { lastGroup = m.device; rows.push(h('div', { class: 'section' }, (m.device || 'Other') + ' · ' + byDev.get(m.device) + ' missing')); }
           rows.push(entry('item:' + m.itemId, [h('b', null, m.name), h('span', { class: 'grp' }, m.group)],
             h('span', { class: 'q' }, (m.missing.length === m.expected ? 'all ' + m.expected : m.missing.length + ' of ' + m.expected) + ' missing'),
             m.shown.map((x) => serialBtn(x))));

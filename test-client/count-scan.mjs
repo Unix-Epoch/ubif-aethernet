@@ -106,7 +106,38 @@ await test('Scan with phone sends Lay of the Land: every expected serial by item
   assert.equal(land.body.store, '900');
   assert.deepEqual(land.body.stats, [5, 3, 2, 0]);
   assert.deepEqual(land.body.odd, []);
-  assert.deepEqual(land.body.items, [['100001', 'Test Screen A', 'Screens', ['S1', 'S2', 'S3'], '100'], ['100002', 'Test Battery B', 'Batteries', ['B1', 'B2'], '11']]);
+  assert.deepEqual(land.body.items, [['100001', 'Test Screen A', 'Screens', ['S1', 'S2', 'S3'], '100', ''], ['100002', 'Test Battery B', 'Batteries', ['B1', 'B2'], '11', '']]);
+});
+
+await test('the device an item is for is read from its name, for sorting by device on the PC and the phone', async () => {
+  const { T } = await setup();
+  const cases = [
+    ['iPhone 13 Pro Max Glass/LCD, Test', 'iPhone 13 Pro Max'],
+    ['iPhone 6s Plus Back Camera (Non-OEM)', 'iPhone 6s Plus'],
+    ['iPhone SE22 Battery, Test', 'iPhone SE 2022'],
+    ['iPhone 16e Battery', 'iPhone 16e'],
+    ['iPhone XS Max Charging Port Flex', 'iPhone XS Max'],
+    ['iPhone Air Back Glass, Test', 'iPhone Air'],
+    ['Samsung Galaxy S25 Ultra Ultra Wide Rear Camera, 50MP, Test', 'Galaxy S25 Ultra'],
+    ['Samsung Galaxy S20 FE Ultra Wide Rear Camera, 12MP', 'Galaxy S20 FE'],
+    ['Samsung Galaxy S21 5G Glass/LCD, Test', 'Galaxy S21'],
+    ['Samsung Galaxy A37 5G Glass/LCD, Test', 'Galaxy A37 5G'],
+    ['Samsung Galaxy Fold 7 Inner Glass/LCD, Test', 'Galaxy Z Fold 7'],
+    ['Samsung Galaxy Z Flip 7 FE Inner Glass/LCD, Test', 'Galaxy Z Flip 7 FE'],
+    ['Samsung Galaxy Fold AOD Suction Pad 1', 'Galaxy Fold'],
+    ['Samsung Galaxy Note 20 Ultra SUB PBA', 'Galaxy Note 20 Ultra'],
+    ['Google Pixel 9 Pro XL Glass/LCD, Test', 'Pixel 9 Pro XL'],
+    ['GOOGLE PIXEL 7 PRO BACK COVER,TEST', 'Pixel 7 Pro'],
+    ['Google Pixel 9a Glass/LCD', 'Pixel 9a'],
+    ['iPad Mini 2/3 Battery', 'iPad Mini 2/3'],
+    ['iPad Pro 11 Charging Port Flex', 'iPad Pro 11'],
+    ['Test Case For Google Pixel 5 - Black', 'Pixel 5'],
+    ['Nintendo Switch Charging port', 'Nintendo Switch'],
+    ['Samsung 21G Needle, Test', ''],
+    ['Generic - Other Laptop Screen/Display', ''],
+    ['Test Screen A', ''],
+  ];
+  for (const [name, device] of cases) assert.equal(T.deviceOf(name), device, name);
 });
 
 await test("a scan is announced to Portal and answered counted, with its item, once the update shows it", async () => {
