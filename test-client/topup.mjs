@@ -1,5 +1,5 @@
 // Refresh (src/69-topup.js): the Portal calls a top-up draft and a draft edit make, that nothing but those can be written (never a
-// confirm), and the AI connector's request loop. Fake data only. node test-client/topup.mjs
+// confirm), and AI orders, filed only when picked. Fake data only. node test-client/topup.mjs
 import fs from 'fs';
 import vm from 'vm';
 import assert from 'assert/strict';
@@ -67,21 +67,21 @@ await t('write() refuses anything else, a confirm above all', async () => {
   assert.equal(calls.length, 0);
 });
 
-await t('requests: made and reported; failures reported; nothing pending, nothing done', async () => {
+await t('AI orders: listed, then only the one picked is claimed, filed and reported; failures reported', async () => {
   const { X, tracker, calls } = make();
-  tracker.answer = (m, p) => (m === 'GET' ? { request: { id: 7, kind: 'create', po: null, lines: [{ item: '100001', qty: 1 }] } } : { ok: true });
-  assert.deepEqual(JSON.parse(JSON.stringify(await X.runRequest(914))), { id: 7, kind: 'create', po: 'UBFPO000900001' });
-  assert.equal(tracker[0].path, '/v1/914/tracker/retrace/po-request?by=aethernet');
+  const queued = [{ id: 7, kind: 'create', po: null, lines: [{ item: '100001', qty: 1 }], at: '2026-12-05T23:00:00Z' }, { id: 8, kind: 'edit', po: 'UBFPO000999999', lines: [{ item: '100001', qty: 1 }], at: '2026-12-05T23:10:00Z' }];
+  tracker.answer = (m, p) => (m === 'GET' ? { requests: queued } : /claim$/.test(p) ? { request: queued.find((q) => q.id === tracker.at(-1).body.id) } : { ok: true });
+  assert.deepEqual((await X.requests(914)).map((q) => q.id), [7, 8]);
+  assert.equal(tracker[0].path, '/v1/914/tracker/retrace/po-requests');
+  assert.equal(calls.length, 0, 'listing touches nothing in Portal');
+  tracker.length = 0;
+  assert.deepEqual(JSON.parse(JSON.stringify(await X.fileRequest(914, 7))), { id: 7, kind: 'create', po: 'UBFPO000900001' });
+  assert.deepEqual(JSON.parse(JSON.stringify(tracker.map((c) => [c.method, c.path]))), [['POST', '/v1/914/tracker/retrace/po-request/claim'], ['POST', '/v1/914/tracker/retrace/po-request']]);
   assert.deepEqual(JSON.parse(JSON.stringify(tracker[1].body)), { id: 7, po: 'UBFPO000900001', lines: [{ item: '100001', qty: 1, asked: 1 }] });
   tracker.length = 0;
-  tracker.answer = (m) => (m === 'GET' ? { request: { id: 8, kind: 'edit', po: 'UBFPO000999999', lines: [{ item: '100001', qty: 1 }] } } : { ok: true });
-  const r = await X.runRequest(914);
+  const r = await X.fileRequest(914, 8);
   assert.match(r.error, /not a draft/);
   assert.deepEqual(JSON.parse(JSON.stringify(tracker[1].body)), { id: 8, error: 'UBFPO000999999 is not a draft' });
-  tracker.answer = () => ({ request: null });
-  calls.length = 0;
-  assert.equal(await X.runRequest(914), null);
-  assert.equal(calls.length, 0);
 });
 
 console.log(n + ' passed');

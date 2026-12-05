@@ -312,16 +312,20 @@ assert.match(nr.content[0].text, /waiting for approval/);
   assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '<x>', qty: 1 }] })).isError, true);
   assert.equal((await tool(ownerTok, 'edit_draft_purchase_order', { po: 'UBFPO000000123', lines: [{ item: '100001', qty: 0 }] })).isError, true, 'only drafts Aethernet made');
   // the store browser: claim → made → recorded as Aethernet's draft
-  let c = await T.call('GET', '/v1/914/tracker/retrace/po-request?by=test');
+  let p = await T.call('GET', '/v1/914/tracker/retrace/po-requests');
+  assert.deepEqual(p.j.requests.map((x) => x.id), [req1.id]); assert.ok(p.j.requests[0].at);
+  let c = await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: req1.id, by: 'test' });
   assert.equal(c.j.request.id, req1.id); assert.deepEqual(c.j.request.lines, [{ item: '100001', qty: 2 }, { item: '100002', qty: 1 }]);
-  assert.equal((await T.call('GET', '/v1/914/tracker/retrace/po-request')).j.request, null, 'claimed once');
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: req1.id })).status, 400, 'claimed once');
+  assert.deepEqual((await T.call('GET', '/v1/914/tracker/retrace/po-requests')).j.requests, [], 'not listed while being filed');
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: req1.id })).status, 400, 'po or error');
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: req1.id, po: 'UBFPO000900001', lines: [{ item: '100001', qty: 2, asked: 2 }] })).status, 200);
   const list = data(await tool(ownerTok, 'draft_requests', {})).requests;
   assert.equal(list[0].status, 'done'); assert.equal(list[0].result.po, 'UBFPO000900001');
   d = await tool(ownerTok, 'edit_draft_purchase_order', { po: 'ubfpo000900001', lines: [{ item: '100002', qty: 0 }, { item: '100003', qty: 3 }] });
   assert.equal(d.isError, false, d.content[0].text); assert.equal(data(d).request.po, 'UBFPO000900001');
-  c = await T.call('GET', '/v1/914/tracker/retrace/po-request');
+  p = await T.call('GET', '/v1/914/tracker/retrace/po-requests');
+  c = await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: p.j.requests[0].id });
   assert.equal(c.j.request.kind, 'edit');
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: c.j.request.id, error: 'not a draft any more' })).status, 200);
   assert.equal(data(await tool(ownerTok, 'draft_requests', {})).requests[0].status, 'failed');
@@ -332,7 +336,7 @@ assert.match(nr.content[0].text, /waiting for approval/);
   // requests nobody picks up expire
   d = data(await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 1 }] })).request;
   await env.TR.prepare("UPDATE po_requests SET at = '2020-01-01T00:00:00.000Z' WHERE id = ?").bind(d.id).run();
-  assert.equal((await T.call('GET', '/v1/914/tracker/retrace/po-request')).j.request, null);
+  assert.deepEqual((await T.call('GET', '/v1/914/tracker/retrace/po-requests')).j.requests, []);
   assert.equal(data(await tool(ownerTok, 'draft_requests', {})).requests[0].status, 'expired');
 }
 

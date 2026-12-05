@@ -1,6 +1,6 @@
 /*
-  The connector's tools. Read only, but for the owner-only draft PO tools (writes: true): they file a request that a store browser with
-  Portal open carries out (tracker-worker/src/po-drafts.js, src/69-topup.js), making or changing a Distro draft and never confirming it. Plain data, plus work order notes (src/notes.js: masked, for people with "Can open sealed customer
+  The connector's tools. Read only, but for the owner-only draft PO tools (writes: true): they file a request that a person at the store
+  files from Portal (tracker-worker/src/po-drafts.js, src/69-topup.js), making or changing a Distro draft and never confirming it. Plain data, plus work order notes (src/notes.js: masked, for people with "Can open sealed customer
   details"; tools marked `details`). No customer record, no lookup by customer name or phone.
 
   Most tools are the phone API's own routes (tracker-worker/src/mobile-*.js, already tested and already free of customer details and
@@ -169,8 +169,8 @@ export const TOOLS = [
   {
     name: 'draft_purchase_order', title: 'Make a draft Distro PO', pages: ['owner'], writes: true,
     description: 'Files a request for a Distro draft purchase order with these lines (or, without lines, the top-up plan\'s lines that aren\'t skipped). '
-      + 'A store PC with Portal and Aethernet open makes it within a few minutes; check draft_requests for the PO number. It stays a draft: '
-      + 'a person confirms it in Portal, which is what sends it. Requests not picked up in 2 hours expire.',
+      + 'It waits until someone at the store files it in Portal (Create Purchase Order → AI order); check draft_requests for the PO number. It stays a draft: '
+      + 'a person confirms it in Portal, which is what sends it. Requests not filed in 2 hours expire.',
     inputSchema: obj({ store: STORE, lines: LINES(1) }),
     run: async (ctx, a) => {
       const store = storeOf(ctx, a.store);
@@ -185,7 +185,7 @@ export const TOOLS = [
   {
     name: 'edit_draft_purchase_order', title: 'Change a draft PO\'s lines', pages: ['owner'], writes: true,
     description: 'Files a request to change the lines of a draft PO that Aethernet made: each item is set to qty (added if it isn\'t on the PO, '
-      + 'removed at 0); items not listed stay as they are. Only while the PO is still a draft. Carried out by a store PC like draft_purchase_order.',
+      + 'removed at 0); items not listed stay as they are. Only while the PO is still a draft. Filed in Portal like draft_purchase_order.',
     inputSchema: obj({ store: STORE, po: { type: 'string', maxLength: 24, description: 'The draft PO number.' }, lines: LINES(0) }, ['po', 'lines']),
     run: async (ctx, a) => ({ request: await fileRequest(ctx.env.TR, storeOf(ctx, a.store), { kind: 'edit', po: a.po, lines: a.lines }, ctx.who.email) }),
   },

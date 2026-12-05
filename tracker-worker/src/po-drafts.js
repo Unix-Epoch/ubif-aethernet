@@ -1,13 +1,15 @@
 /*
   Draft purchase orders made through Aethernet (Dec 5, 2026). Portal makes POs only from a signed-in browser, so the AI connector
-  (mcp-worker) files a request here and a store browser with Portal open carries it out (src/69-topup.js): it makes a Distro draft,
-  or changes the lines of a draft Aethernet made, and reports back. Nothing here or there ever confirms a PO: a person does that in
+  (mcp-worker) files a request here, and it waits until a person in Portal at the store opens it (the AI order card, src/69-topup.js)
+  and files it: a Distro draft, or new lines on a draft Aethernet made. Nothing is picked up on its own: any Aethernet browser at the
+  store can reach these routes, so a person choosing the request is the check. Nothing here or there ever confirms a PO: a person does that in
   Portal, which is what sends it to the vendor.
 
   Tables (migrations/2026-12-05-po-drafts.sql): po_requests (the queue) and po_drafts (POs Aethernet made, the only ones a request
   may edit).
   Store side (mounted by retraceStore at /v1/:store/tracker/retrace/…):
-    GET  /retrace/po-request                 → { request: { id, kind, po, lines } | null }   claims the oldest pending one for CLAIM_MIN
+    GET  /retrace/po-requests                → { requests: [{ id, kind, po, lines, by, at }] }   pending, oldest first
+    POST /retrace/po-request/claim { id, by }   → { request: { id, kind, po, lines } }   the one a person picked, theirs for CLAIM_MIN
     POST /retrace/po-request { id, po?, error?, lines? }   → { ok }   done (po set) or failed (error); a made PO goes in po_drafts
     POST /retrace/po-draft { po, source }   → { ok }   a draft the browser made itself (the Top-up card)
 */
@@ -61,14 +63,23 @@ export async function listRequests(T, store, now = Date.now()) {
 const expire = (T, store, now) => T.prepare("UPDATE po_requests SET status = 'expired', done_at = ?3 WHERE store = ?1 AND status = 'pending' AND at < ?2")
   .bind(store, iso(now - EXPIRE_MIN * 60000), iso(now)).run();
 
-export async function claim(T, store, by, now = Date.now()) {
+// Pending requests, oldest first, for the store browser's AI order card: [{ id, kind, po, lines, by, at }]
+export async function pending(T, store, now = Date.now()) {
   await expire(T, store, now);
-  // a claim that ran out without an answer goes back to pending once (the browser may have closed mid-way: it re-reads the PO first)
   await T.prepare("UPDATE po_requests SET status = 'pending', claimed_until = NULL WHERE store = ? AND status = 'working' AND claimed_until < ?").bind(store, iso(now)).run();
-  const r = await T.prepare(`UPDATE po_requests SET status = 'working', claimed_until = ?2, claimed_by = ?3
-      WHERE id = (SELECT id FROM po_requests WHERE store = ?1 AND status = 'pending' ORDER BY id LIMIT 1) RETURNING *`)
-    .bind(store, iso(now + CLAIM_MIN * 60000), clean(by, 60) || null).first();
-  return r ? { id: r.id, kind: r.kind, po: r.po || null, lines: JSON.parse(r.lines) } : null;
+  const r = await T.prepare("SELECT * FROM po_requests WHERE store = ? AND status = 'pending' ORDER BY id").bind(store).all();
+  return r.results.map((x) => ({ id: x.id, kind: x.kind, po: x.po || null, lines: JSON.parse(x.lines), by: x.by, at: x.at }));
+}
+
+// A person in Portal picked this request: it's theirs for CLAIM_MIN (a claim that runs out goes back to pending).
+export async function claim(T, store, id, by, now = Date.now()) {
+  if (!Number.isInteger(id)) throw bad('id');
+  await expire(T, store, now);
+  const r = await T.prepare(`UPDATE po_requests SET status = 'working', claimed_until = ?3, claimed_by = ?4
+      WHERE id = ?2 AND store = ?1 AND (status = 'pending' OR (status = 'working' AND claimed_until < ?5)) RETURNING *`)
+    .bind(store, id, iso(now + CLAIM_MIN * 60000), clean(by, 60) || null, iso(now)).first();
+  if (!r) throw bad('that request is gone or being filed');
+  return { id: r.id, kind: r.kind, po: r.po || null, lines: JSON.parse(r.lines) };
 }
 
 export async function finish(T, store, b, now = Date.now()) {
@@ -91,7 +102,8 @@ const draftStmt = (T, store, po, source, request, now) => T.prepare('INSERT INTO
 
 export async function poDraftRoutes(req, T, store, path) {
   const run = async () => {
-    if (req.method === 'GET' && path === '/retrace/po-request') return json({ request: await claim(T, store, new URL(req.url).searchParams.get('by')) });
+    if (req.method === 'GET' && path === '/retrace/po-requests') return json({ requests: await pending(T, store) });
+    if (req.method === 'POST' && path === '/retrace/po-request/claim') { const b = await readJson(req, 2000); return json({ request: await claim(T, store, Number(b && b.id), b && b.by) }); }
     if (req.method === 'POST' && path === '/retrace/po-request') return json(await finish(T, store, await readJson(req, 20000)));
     if (req.method === 'POST' && path === '/retrace/po-draft') {
       const b = await readJson(req, 2000), po = String((b && b.po) || '').trim().toUpperCase();

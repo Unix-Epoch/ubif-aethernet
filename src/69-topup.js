@@ -17,8 +17,9 @@
   Writes go through write(), which refuses any other path: POST …/{po}/confirm can't be sent from here.
   Portal may cap a line at the item's "Max Enforced Quantity" for the store: what it took is read back and reported.
 
-  Requests from the AI connector (tracker-worker/src/po-drafts.js): every minute a Portal tab at the store asks the tracker for a
-  pending one, makes the draft or changes an Aethernet draft's lines the same way, and reports the PO number or the error.
+  Requests from the AI connector (tracker-worker/src/po-drafts.js) wait for a person: when any are queued, the popup also shows an
+  AI order card. It lists them by date and time; the one picked is filed (a draft, or new lines on an Aethernet draft) the same way,
+  and the PO number or the error goes back to the connector.
 */
 AE.topup = (() => {
   const DISTRO = '1';
@@ -80,11 +81,12 @@ AE.topup = (() => {
   const plan = (store) => tracker(store, 'GET', '/topup');
   const recordDraft = (store, po) => tracker(store, 'POST', '/po-draft', { po, source: 'topup' });
 
-  // One pending request from the AI connector, if any → { id, po } | null
-  async function runRequest(store) {
-    const r = await tracker(store, 'GET', '/po-request?by=aethernet');
-    const q = r && r.request;
-    if (!q) return null;
+  // Requests from the AI connector wait until a person in Portal files one (the AI order card): any Aethernet browser at the store can
+  // reach the queue, so nothing is picked up on its own.
+  const requests = async (store) => ((await tracker(store, 'GET', '/po-requests')) || {}).requests || [];
+  // Files the request this person picked → { id, kind, po } or { id, kind, error }
+  async function fileRequest(store, id) {
+    const q = (await tracker(store, 'POST', '/po-request/claim', { id, by: 'aethernet' })).request;
     try {
       const out = q.kind === 'edit' ? await editDraft(q.po, q.lines) : await makeDraft(q.lines);
       await tracker(store, 'POST', '/po-request', { id: q.id, po: out.po, lines: out.lines });
@@ -95,7 +97,7 @@ AE.topup = (() => {
     }
   }
 
-  return { DISTRO, write, makeDraft, editDraft, isDraft, plan, recordDraft, runRequest };
+  return { DISTRO, write, makeDraft, editDraft, isDraft, plan, recordDraft, requests, fileRequest };
 })();
 
 if (AE.shard) AE.shard({
@@ -107,7 +109,10 @@ if (AE.shard) AE.shard({
     const LIST_RE = /^\/boh\/inventory\/purchase-orders\/?$/;
     const PROJ = '[data-testid="purchase-order-type-projection"]', CUSTOM = '[data-testid="purchase-order-type-custom"]', CREATE = '[data-testid="purchase-order-modal-create"]';
     const PROJ_TEXT = ['Projection', 'Create a purchase order based on projected parts usage'], OUR_TEXT = ['Top-up', "Create a purchase order from Retrace's top-up list"];
-    let picked = false;
+    const AI_TEXT = ['AI order', 'File a purchase order made in a chat'];
+    let picked = false, asked = null;
+    const when = (iso) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const parts = (q) => q.lines.reduce((a, l) => a + l.qty, 0);
     const money = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     document.head.append(h('style', null, `
@@ -138,19 +143,20 @@ if (AE.shard) AE.shard({
         if (i >= 0) n.nodeValue = OUR_TEXT[i];
       }
     }
-    // Without Portal's Projection card (its layout feature off): a copy of the Custom card that opens the list at once.
-    function addCard(custom) {
-      if (custom.parentElement.querySelector('[data-ae-topup-copy]')) return;
+    // A copy of Portal's Custom card with our words that runs `open` at once: Top-up when Portal shows no Projection card (its
+    // layout feature off), and AI order.
+    function addCard(custom, key, text, open) {
+      if (custom.parentElement.querySelector('[data-ae-card="' + key + '"]')) return;
       const c = custom.cloneNode(true);
-      c.removeAttribute('data-testid'); c.dataset.aeTopupCopy = '1';
-      c.querySelectorAll('input').forEach((i) => { i.checked = false; i.name = 'ae-topup'; });
+      c.removeAttribute('data-testid'); c.dataset.aeCard = key;
+      c.querySelectorAll('input').forEach((i) => { i.checked = false; i.name = 'ae-' + key; });
       const walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-        if (n.nodeValue.trim() === 'Custom') n.nodeValue = OUR_TEXT[0];
-        else if (n.nodeValue.trim() === 'Create a purchase order from scratch') n.nodeValue = OUR_TEXT[1];
+        if (n.nodeValue.trim() === 'Custom') n.nodeValue = text[0];
+        else if (n.nodeValue.trim() === 'Create a purchase order from scratch') n.nodeValue = text[1];
       }
-      c.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closePortal(c); openList(); }, true);
-      custom.after(c);
+      c.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closePortal(c); open(); }, true);
+      custom.parentElement.append(c);
     }
     function closePortal(inside) {
       const modal = inside.closest('[role="dialog"]') || document;
@@ -162,7 +168,12 @@ if (AE.shard) AE.shard({
       if (!LIST_RE.test(location.pathname)) return;
       const proj = document.querySelector(PROJ), custom = document.querySelector(CUSTOM);
       if (proj) relabel(proj);
-      else if (custom) addCard(custom);
+      else if (custom) addCard(custom, 'topup', OUR_TEXT, openList);
+      if (!custom) { asked = null; return; }
+      if (!asked) {
+        asked = AE.profile().then((p) => X.requests(p.storeId)).catch(() => []);
+        asked.then((list) => { if (list.length && custom.isConnected) addCard(custom, 'ai', AI_TEXT, () => openRequests(list)); });
+      }
     });
     document.addEventListener('click', (e) => {
       if (!LIST_RE.test(location.pathname)) return;
@@ -238,15 +249,22 @@ if (AE.shard) AE.shard({
       };
     }
 
-    // Draft requests from the AI connector: any Portal tab at the store with the tracker on.
-    if (AE.tracker && AE.tracker.configured()) {
-      AE.every(60 * 1000, async () => {
-        if (AE.storeChanged()) return;
-        const p = await AE.profile().catch(() => null);
-        if (!p || !p.storeId) return;
-        const r = await X.runRequest(p.storeId).catch(() => null);
-        if (r && r.po) AE.toast(r.po, r.kind === 'edit' ? 'Draft purchase order updated' : 'Draft purchase order created', 'ok', 10000);
-      }, { background: true });
+    // AI orders: pick one by when it was made; only the one picked is filed.
+    async function openRequests(list) {
+      AE.track('topup');
+      const id = await AE.confirm({ title: 'AI order', choices: list.map((q) => ({ value: q.id,
+        label: when(q.at) + ' · ' + (q.kind === 'edit' ? q.po : parts(q) + (parts(q) === 1 ? ' part' : ' parts')) })) });
+      if (id == null) return;
+      const busy = AE.toast('Filing AI order…', '', 'busy');
+      try {
+        const store = (await AE.profile()).storeId, r = await X.fileRequest(store, id);
+        busy.remove();
+        if (r.error) throw new Error(r.error);
+        location.assign('/boh/inventory/purchase-orders/' + encodeURIComponent(r.po));
+      } catch (e) {
+        busy.remove();
+        AE.toast('Failed to create Purchase Order.', { html: AE.esc(String((e && e.message) || e)) + ' ' + AE.bugLink('Report a bug', { where: 'AI order', error: String((e && e.message) || e) }) }, 'err');
+      }
     }
   },
 });
