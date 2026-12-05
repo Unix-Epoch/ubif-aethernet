@@ -330,7 +330,7 @@ def action_icons(root: Path) -> str:
     return json.dumps(icons)
 
 
-DEV_ONLY_FILES = {"59-spread.js", "66-pullbacks.js", "67-linkshell.js", "68-morning-check.js"}  # Spread, Elusive Jump (pullbacks), Linkshell, Morning check: dev channel only until released (drop them from here, and the AE_DEV guards, to ship them)
+DEV_ONLY_FILES = {"59-spread.js", "66-pullbacks.js", "67-linkshell.js", "68-morning-check.js", "69-topup.js"}  # Spread, Elusive Jump (pullbacks), Linkshell, Morning check, Refresh (top-up POs): dev channel only until released (drop them from here, and the AE_DEV guards, to ship them)
 
 
 def build(root: Path, version: str = VERSION) -> Path:
