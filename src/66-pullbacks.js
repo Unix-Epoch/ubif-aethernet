@@ -110,17 +110,26 @@ AE.pullbacks = (() => {
   // ------------------------------------------------------------ xlsx read
   const colIndex = (ref) => { const m = /^([A-Z]+)/.exec(ref || ''); if (!m) return -1; let n = 0; for (const ch of m[1]) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
   const textOf = (xml) => { let s = ''; xml.replace(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g, (m, t) => { s += t ? decodeEnt(t) : ''; return m; }); return s; };
-  // First sheet of an .xlsx → rows of cell values (strings, numbers, booleans, null).
-  async function readXlsx(buf) {
+  // First sheet of an .xlsx (or the one named sheetName) → rows of cell values (strings, numbers, booleans, null).
+  // A sheetName the workbook doesn't have → null.
+  async function readXlsx(buf, sheetName) {
     const f = await unzip(buf);
     const wb = f['xl/workbook.xml'] && xml(f['xl/workbook.xml']);
     if (!wb) throw new Error('This isn\'t an .xlsx file.');
-    const rid = (/<sheet\b[^>]*\br:id="([^"]+)"/.exec(wb) || /<sheet\b[^>]*\bid="([^"]+)"/.exec(wb) || [])[1];
+    let rid = (/<sheet\b[^>]*\br:id="([^"]+)"/.exec(wb) || /<sheet\b[^>]*\bid="([^"]+)"/.exec(wb) || [])[1];
+    if (sheetName != null) {
+      rid = null;
+      wb.replace(/<sheet\b([^>]*)\/?>/g, (m, a) => {
+        if (rid == null && decodeEnt((/\bname="([^"]*)"/.exec(a) || [])[1] || '') === sheetName) rid = (/\bid="([^"]+)"/.exec(a) || [])[1];
+        return m;
+      });
+      if (rid == null) return null;
+    }
     const rels = f['xl/_rels/workbook.xml.rels'] ? xml(f['xl/_rels/workbook.xml.rels']) : '';
     let target = null;
     rels.replace(/<Relationship\b([^>]*)\/?>/g, (m, a) => { if ((/\bId="([^"]+)"/.exec(a) || [])[1] === rid) target = (/\bTarget="([^"]+)"/.exec(a) || [])[1]; return m; });
     const path = target ? (target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '')) : 'xl/worksheets/sheet1.xml';
-    const sheet = f[path] || f['xl/worksheets/sheet1.xml'];
+    const sheet = f[path] || (sheetName == null ? f['xl/worksheets/sheet1.xml'] : null);
     if (!sheet) throw new Error('This file has no sheet.');
     const shared = [];
     if (f['xl/sharedStrings.xml']) xml(f['xl/sharedStrings.xml']).replace(/<si>([\s\S]*?)<\/si>|<si\/>/g, (m, x) => { shared.push(x ? textOf(x) : ''); return m; });
