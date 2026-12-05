@@ -108,4 +108,17 @@ export async function runQuery(env, sql) {
 
 export const queryDescription = () => 'Run one read-only SQL statement (SQLite, SELECT or WITH) over these views. Times are ISO UTC text; store is the store number; '
   + 'status_id names are in mcp_statuses; issues, items, qty and data are JSON text (use json_extract / json_each). At most ' + MAX_ROWS + ' rows.\n'
-  + Object.entries(VIEWS).map(([v, cols]) => v + '(' + cols + ')').join('\n');
+  + Object.entries(VIEWS).map(([v, cols]) => v + '(' + cols + ')').join('\n')
+  + '\n' + RETRACE_NOTES;
+
+// What earlier sessions learned the hard way about the Retrace views (stock, usage and orders).
+const RETRACE_NOTES = 'Retrace caveats:\n'
+  + '- Stock now: Portal\'s own numbers are mcp_inv_items.qty, JSON per warehouse {onHand, available, reserved, inTransit}; warehouse ids ending in Q are quarantine. '
+  + 'mcp_inv_labels.serial_status lags (InTransit and Reserved labels often stay so after receipt or after the work order closes), so don\'t count stock from labels.\n'
+  + '- Usage: count DISTINCT label over mcp_inv_movements kind IN (\'used\',\'sold\') and leave out source = \'snapshot\': '
+  + 'snapshot rows are when Retrace first saw a label already sold, not when it sold (a backfill on 2026-10-24..28 put months of old sales on those days). '
+  + 'Prefer 28 and 56 day windows.\n'
+  + '- POs: mcp_inv_docs type \'po\', data JSON has info.pool (Default, JIT = for a work order, AUTO-ORDER = Portal\'s automatic safety-stock orders), lines[] and mergedInto. '
+  + 'AUTO-ORDER POs show Canceled because Portal merges them: their lines are split across the POs (Default and JIT) dated the same day as the mergedInto PO, which names only one of them, so match lines by item across all of those. Line outstanding = ordered - received - cancelled '
+  + '(the line remaining field is unreliable). Old POs still in Backorder are mostly stale.\n'
+  + '- Item source (Distro / MS / Other) is mcp_inv_item_source; price is the last PO line price; consignment Yes means paid when used.';
