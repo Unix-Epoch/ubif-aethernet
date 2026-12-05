@@ -2,6 +2,23 @@ package dev.aethernet.linkpearl.feature.counts
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.stateDescription
+import dev.aethernet.linkpearl.core.design.LpIcon
+import dev.aethernet.linkpearl.feature.workorders.FilterChip
+import dev.aethernet.linkpearl.feature.workorders.SearchField
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -232,7 +249,12 @@ private fun ScanRow(scan: CtScan, pc: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ColumnScope.LandBody(land: CtLand, actions: CountActions) {
-    var tab by remember { mutableIntStateOf(0) }
+    val c = Lp.colors
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var cat by rememberSaveable { mutableStateOf<String?>(null) }
+    var sort by rememberSaveable { mutableStateOf(CtSort.Missing) }
+    val open = remember { mutableStateMapOf<String, Boolean>() } // expanded entries; collapsed by default, as in the browser
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Stat("Expected", land.expected, false, Modifier.weight(1f))
         Stat("Scanned", land.scanned, false, Modifier.weight(1f))
@@ -240,19 +262,68 @@ private fun ColumnScope.LandBody(land: CtLand, actions: CountActions) {
         Stat("Unexpected", land.unexpected, land.unexpected > 0, Modifier.weight(1f))
     }
     LpSegmented(listOf("Missing", "Unexpected"), tab, { tab = it }, Modifier.fillMaxWidth())
-    val missing = remember(land) { land.items.filter { it.missing.isNotEmpty() }.sortedWith(compareByDescending<CtItem> { it.missing.size }.thenBy { it.name }) }
-    val odd = remember(land) { land.odd.groupBy { it.bucket }.toList() }
+    val cats = remember(land) { Land.categories(land) }
+    val catOn = cat?.takeIf { g -> cats.any { it.first == g } } // a category with nothing left missing drops back to All
+    val rows = remember(land, tab, query, catOn, sort) { if (tab == 0) Land.missing(land, catOn, query, sort) else Land.unexpected(land, query) }
+    val entries = rows.filterIsInstance<CtRow.Entry>()
+    val anyClosed = entries.any { open[it.key] != true }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (tab == 0) {
-            if (missing.isEmpty()) item { StateMessage("Every expected serial has been scanned", Modifier.fillMaxWidth().padding(top = 24.dp)) }
-            items(missing, key = { "m" + it.itemId }) { item ->
-                Group(item.name.ifBlank { item.itemId }, item.group, "${Fmt.count(item.missing.size)} of ${Fmt.count(item.serials.size)}",
-                    item.missing, Modifier.longPress("Open in Retrace") { actions.onItem(item.itemId) }) { serial -> actions.onSerial(item.itemId, serial) }
+        item(key = "search") { SearchField(query, unlocked = true, onQuery = { query = it }, onClear = { query = "" }, onUnlock = {}, placeholder = "Serial or item") }
+        if (tab == 0 && cats.isNotEmpty()) item(key = "cats") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip("All", land.missing, catOn == null) { cat = null }
+                cats.forEach { (g, n) -> FilterChip(g, n, catOn == g) { cat = if (catOn == g) null else g } }
             }
-        } else {
-            if (odd.isEmpty()) item { StateMessage("No unexpected scans", Modifier.fillMaxWidth().padding(top = 24.dp)) }
-            items(odd, key = { "u" + it.first }) { (bucket, list) ->
-                Group(Counts.bucketName(bucket), null, Fmt.count(list.size), list.map { it.serial }, Modifier) { serial -> actions.onSerial(null, serial) }
+        }
+        if (entries.isNotEmpty() || tab == 0) item(key = "tools") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (tab == 0) SortControl(sort) { sort = it }
+                Spacer(Modifier.weight(1f))
+                if (entries.isNotEmpty()) Text(if (anyClosed) "Expand all" else "Collapse all", style = LpType.Body, color = c.soft, maxLines = 1,
+                    modifier = Modifier.heightIn(min = LpSpacing.Touch).clip(LpShapes.Pill).clickable(role = Role.Button) { entries.forEach { open[it.key] = anyClosed } }
+                        .wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp))
+            }
+        }
+        if (entries.isEmpty()) item(key = "empty") {
+            StateMessage(
+                when { tab == 0 && land.items.none { it.missing.isNotEmpty() } -> "Every expected serial has been scanned"; tab == 1 && land.odd.isEmpty() -> "No unexpected scans"; else -> "Nothing matches" },
+                Modifier.fillMaxWidth().padding(top = 24.dp),
+            )
+        }
+        items(rows, key = { it.key }) { row ->
+            when (row) {
+                is CtRow.Section -> Text("${row.title} · ${Fmt.count(row.missing)} missing", style = LpType.Label, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp).semantics { heading() })
+                is CtRow.Entry -> {
+                    val item = row.item
+                    Group(row.title, row.group, row.total, row.shown, open[row.key] == true, { open[row.key] = open[row.key] != true },
+                        item?.let { { actions.onItem(it.itemId) } }) { serial -> actions.onSerial(item?.itemId, serial) }
+                }
+            }
+        }
+    }
+}
+
+/** Sort for the Missing list: the current order, and a menu of the others. */
+@Composable
+private fun SortControl(sort: CtSort, onPick: (CtSort) -> Unit) {
+    val c = Lp.colors
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.heightIn(min = LpSpacing.Touch).clip(LpShapes.Pill).clickable(role = Role.DropdownList) { menu = true }
+                .semantics { contentDescription = "Sort: ${sort.label}" }.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(sort.label, style = LpType.Body, color = c.soft, maxLines = 1)
+            LpIcon(LpIcons.ChevronDown, null, size = 20.dp, tint = c.soft)
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.surf2) {
+            CtSort.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(s.label, style = LpType.Body, color = c.fg) }, onClick = { menu = false; onPick(s) },
+                    trailingIcon = if (s == sort) ({ LpIcon(LpIcons.Check, null, size = 20.dp, tint = c.fg) }) else null,
+                )
             }
         }
     }
@@ -267,19 +338,35 @@ private fun Stat(label: String, value: Int, bad: Boolean, modifier: Modifier = M
     }
 }
 
-/** An item (or a bucket) and its serials. [headModifier] takes the long press on the title. */
+/**
+ * An item (or a bucket) and its serials, shown when [expanded]. A tap on the title shows or hides them; [onLong] (an item's) takes a
+ * long press on the title, to open it in Retrace.
+ */
 @Composable
-private fun Group(title: String, group: String?, count: String, serials: List<String>, headModifier: Modifier, onSerial: (String) -> Unit) {
+private fun Group(title: String, group: String?, count: String, serials: List<String>, expanded: Boolean, onToggle: () -> Unit, onLong: (() -> Unit)?, onSerial: (String) -> Unit) {
     val c = Lp.colors
+    val haptic = LocalHapticFeedback.current
     Column(Modifier.fillMaxWidth().clip(LpShapes.Card).background(c.surf3).padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Column(headModifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, style = LpType.BodyStrong, color = c.fg, modifier = Modifier.weight(1f))
-                Text(count, style = LpType.Chip, color = c.soft, maxLines = 1)
+        Row(
+            Modifier.fillMaxWidth()
+                .pointerInput(onLong, onToggle) {
+                    detectTapGestures(onTap = { onToggle() }, onLongPress = if (onLong == null) null else { _ -> haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })
+                }
+                .semantics {
+                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    onClick(if (expanded) "Hide serials" else "Show serials") { onToggle(); true }
+                    if (onLong != null) onLongClick("Open in Retrace") { onLong(); true }
+                },
+            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LpIcon(LpIcons.ChevronDown, null, size = 20.dp, tint = c.soft, modifier = Modifier.rotate(if (expanded) 0f else -90f))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = LpType.BodyStrong, color = c.fg)
+                if (!group.isNullOrBlank()) Text(group, style = LpType.Caption, color = c.soft, maxLines = 1)
             }
-            if (!group.isNullOrBlank()) Text(group, style = LpType.Caption, color = c.soft, maxLines = 1)
+            Text(count, style = LpType.Chip, color = c.soft, maxLines = 1)
         }
-        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (expanded) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             serials.forEach { serial -> SerialChip(serial, SerialLook.Plain, Modifier.longPress("Open in Retrace") { onSerial(serial) }) }
         }
     }

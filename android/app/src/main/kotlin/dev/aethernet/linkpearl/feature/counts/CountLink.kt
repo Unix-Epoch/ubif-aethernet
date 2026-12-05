@@ -20,8 +20,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-/** One item of the count: every serial Portal expects, and which of them are counted (same order). */
-data class CtItem(val itemId: String, val name: String, val group: String, val serials: List<String>, val counted: List<Boolean>) {
+/** One item of the count: every serial Portal expects, and which of them are counted (same order). [device]: read from the name by the browser, blank when it names none. */
+data class CtItem(val itemId: String, val name: String, val group: String, val serials: List<String>, val counted: List<Boolean>, val device: String = "") {
     val missing get() = serials.filterIndexed { k, _ -> !counted.getOrElse(k) { false } }
     val countedCount get() = counted.count { it }
 }
@@ -114,7 +114,7 @@ class CountLink(private val ls: LinkshellClient) {
             fun s(k: Int) = (r.getOrNull(k) as? JsonPrimitive)?.contentOrNull.orEmpty()
             val serials = (r.getOrNull(3) as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             val flags = s(4)
-            CtItem(s(0), s(1), s(2), serials, serials.indices.map { flags.getOrNull(it) == '1' })
+            CtItem(s(0), s(1), s(2), serials, serials.indices.map { flags.getOrNull(it) == '1' }, s(5))
         }
         parts.add(Parts.Header(p.run + "." + v, p.part, p.count), rows)
         if (p.part == 0) {
