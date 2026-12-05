@@ -29,6 +29,7 @@ jobs:
       - run: node test-client/linkshell.mjs
       - run: node test-client/buybacks.mjs
       - run: node test-client/morning-check.mjs
+      - run: node test-client/topup.mjs
       - run: node test-client/count-scan.mjs
       - run: node test-client/teams-schedule.mjs
 

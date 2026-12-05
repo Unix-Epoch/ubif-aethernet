@@ -146,9 +146,10 @@ assert.equal(r.status, 405);
 r = await rpc(ownerTok, 'tools/list', {});
 const ownerTools = r.j.result.tools.map((t) => t.name);
 assert.ok(ownerTools.includes('query') && ownerTools.includes('inventory_search') && ownerTools.includes('work_orders'));
-assert.ok(r.j.result.tools.every((t) => t.annotations.readOnlyHint === true));
+assert.deepEqual(r.j.result.tools.filter((t) => t.annotations.readOnlyHint !== true).map((t) => t.name).sort(), ['draft_purchase_order', 'edit_draft_purchase_order'], 'only the draft PO tools write');
 r = await rpc(viewerTok, 'tools/list', {});
 const viewerTools = r.j.result.tools.map((t) => t.name);
+assert.ok(!viewerTools.some((n) => /draft/.test(n)), 'draft PO tools are the owner\'s');
 assert.ok(viewerTools.includes('work_orders') && !viewerTools.includes('query') && !viewerTools.includes('inventory_search') && !viewerTools.includes('trends'));
 r = await rpc(viewerTok, 'tools/call', { name: 'query', arguments: { sql: 'SELECT 1' } });
 assert.equal(r.j.error.code, -32602, 'the SQL tool does not exist for anyone but the owner');
@@ -300,6 +301,44 @@ assert.match(r.j.error.message, /unknown tool/);
 assert.equal((await T.admin(OWNER, 'POST', '/agents/' + ai.id + '/remove')).status, 200);
 nr = await tool(ownerTok, 'work_order_notes', { wo: 1 });
 assert.match(nr.content[0].text, /waiting for approval/);
+
+// ---- draft POs: the owner files requests; a store browser claims and finishes them (po-drafts.js). Never a confirm anywhere.
+{
+  let d = await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 2 }, { item: '100002', qty: 1 }] });
+  assert.equal(d.isError, false, d.content[0].text);
+  const req1 = data(d).request; assert.equal(req1.status, 'pending'); assert.equal(req1.kind, 'create');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 0 }] })).isError, true, 'create needs qty >= 1');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 1 }, { item: '100001', qty: 2 }] })).isError, true, 'an item once');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '<x>', qty: 1 }] })).isError, true);
+  assert.equal((await tool(ownerTok, 'edit_draft_purchase_order', { po: 'UBFPO000000123', lines: [{ item: '100001', qty: 0 }] })).isError, true, 'only drafts Aethernet made');
+  // the store browser: claim → made → recorded as Aethernet's draft
+  let p = await T.call('GET', '/v1/914/tracker/retrace/po-requests');
+  assert.deepEqual(p.j.requests.map((x) => x.id), [req1.id]); assert.ok(p.j.requests[0].at);
+  let c = await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: req1.id, by: 'test' });
+  assert.equal(c.j.request.id, req1.id); assert.deepEqual(c.j.request.lines, [{ item: '100001', qty: 2 }, { item: '100002', qty: 1 }]);
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: req1.id })).status, 400, 'claimed once');
+  assert.deepEqual((await T.call('GET', '/v1/914/tracker/retrace/po-requests')).j.requests, [], 'not listed while being filed');
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: req1.id })).status, 400, 'po or error');
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: req1.id, po: 'UBFPO000900001', lines: [{ item: '100001', qty: 2, asked: 2 }] })).status, 200);
+  const list = data(await tool(ownerTok, 'draft_requests', {})).requests;
+  assert.equal(list[0].status, 'done'); assert.equal(list[0].result.po, 'UBFPO000900001');
+  d = await tool(ownerTok, 'edit_draft_purchase_order', { po: 'ubfpo000900001', lines: [{ item: '100002', qty: 0 }, { item: '100003', qty: 3 }] });
+  assert.equal(d.isError, false, d.content[0].text); assert.equal(data(d).request.po, 'UBFPO000900001');
+  p = await T.call('GET', '/v1/914/tracker/retrace/po-requests');
+  c = await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: p.j.requests[0].id });
+  assert.equal(c.j.request.kind, 'edit');
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: c.j.request.id, error: 'not a draft any more' })).status, 200);
+  assert.equal(data(await tool(ownerTok, 'draft_requests', {})).requests[0].status, 'failed');
+  // the plan tool reads; the Top-up card's own drafts can be recorded
+  assert.equal((await tool(ownerTok, 'topup_plan', {})).isError, false);
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-draft', { po: 'UBFPO000900002' })).status, 200);
+  assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-draft', { po: 'x' })).status, 400);
+  // requests nobody picks up expire
+  d = data(await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 1 }] })).request;
+  await env.TR.prepare("UPDATE po_requests SET at = '2020-01-01T00:00:00.000Z' WHERE id = ?").bind(d.id).run();
+  assert.deepEqual((await T.call('GET', '/v1/914/tracker/retrace/po-requests')).j.requests, []);
+  assert.equal(data(await tool(ownerTok, 'draft_requests', {})).requests[0].status, 'expired');
+}
 
 // ---- audit: every call logged with the person, the tool and the client
 const logs = (await env.TR.prepare("SELECT email, action, store, wo, detail FROM access_log WHERE action LIKE 'mcp:%' ORDER BY id").all()).results;

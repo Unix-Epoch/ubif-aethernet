@@ -1,4 +1,4 @@
-# The Aethernet connector → mcp.aethersp.here: a read-only MCP server that AI clients add as a remote connector (src/index.js).
+# The Aethernet connector → mcp.aethersp.here: a read-only MCP server (but for the owner's draft PO requests) that AI clients add as a remote connector (src/index.js).
 # Reads the tracker D1 (work orders, sales, metrics, Retrace) and Waymark's D1 (store list, tags); writes only its own OAuth rows and access_log.
 # Before the first deploy: the tracker migration migrations/2026-11-30-mcp.sql, and mcp.aethersp.here/authorize added as a destination of the admin
 # site's Access application (same sign-in, same audience tag below). Only /authorize goes behind Access: /mcp, /token and the metadata must stay open.

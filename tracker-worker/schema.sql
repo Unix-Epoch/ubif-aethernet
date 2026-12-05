@@ -571,3 +571,25 @@ CREATE VIEW IF NOT EXISTS mcp_inv_doc_events AS SELECT store, type, id, at, fiel
 CREATE VIEW IF NOT EXISTS mcp_inv_so_wo AS SELECT store, sales_order, wo, source, updated_at FROM inv_so_wo;
 CREATE VIEW IF NOT EXISTS mcp_inv_wo_parts AS SELECT store, wo, line, label, item, sku, name, quantity, price, serial_status, line_type, sales_order, sold_at FROM inv_wo_parts;
 CREATE VIEW IF NOT EXISTS mcp_inv_item_source AS SELECT item, COALESCE(manual, auto) AS source, manual IS NOT NULL AS is_manual, conflict FROM inv_item_source;
+
+-- Dec 5, 2026: draft purchase orders Aethernet makes in Portal (migrations/2026-12-05-po-drafts.sql, src/po-drafts.js).
+-- A request to make or change a draft PO, written by the AI connector and carried out by a store browser with Portal open.
+-- kind: create | edit. lines: JSON [{ item, qty }] (edit: qty 0 removes the item). status: pending | working | done | failed | expired.
+CREATE TABLE IF NOT EXISTS po_requests (
+  id INTEGER PRIMARY KEY,
+  store INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  po TEXT,
+  lines TEXT NOT NULL,
+  by TEXT, at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  claimed_until TEXT, claimed_by TEXT,
+  result TEXT, done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS po_requests_store ON po_requests (store, status, at);
+-- Draft POs Aethernet made (the Top-up card or a request): the only POs a request may edit.
+CREATE TABLE IF NOT EXISTS po_drafts (
+  store INTEGER NOT NULL, po TEXT NOT NULL,
+  source TEXT, request INTEGER, made_at TEXT NOT NULL,
+  PRIMARY KEY (store, po)
+);
