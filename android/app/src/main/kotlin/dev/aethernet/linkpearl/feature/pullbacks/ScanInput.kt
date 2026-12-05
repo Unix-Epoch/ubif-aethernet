@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.aethernet.linkpearl.core.design.Lp
 import dev.aethernet.linkpearl.core.design.LpIconButton
@@ -37,9 +38,10 @@ internal fun ScanInput(
     onScan: (String) -> Unit,
     placeholder: String,
     camera: (@Composable () -> Unit)?,
+    cameraHeight: Dp = CAMERA_HEIGHT,
 ) {
     if (camera != null && !typing) {
-        Box(Modifier.fillMaxWidth().height(CAMERA_HEIGHT).clip(LpShapes.Card)) {
+        Box(Modifier.fillMaxWidth().height(cameraHeight).clip(LpShapes.Card)) {
             camera()
             LpIconButton(LpIcons.Keyboard, "Type", { onTyping(true) },
                 Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color(0x990C0620), CircleShape))
