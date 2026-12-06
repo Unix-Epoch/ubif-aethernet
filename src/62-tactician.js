@@ -289,6 +289,7 @@ AE.shard({
   sites: ['portal.ubreakifix.net'],
   run() {
     const { h } = AE;
+    if (AE.teamsSchedule) AE.teamsSchedule.mount(); // Import from Teams on My Store's weekly schedule (dev only)
     const PATH = /^\/admin\/my-store\/store-time-sheet\/?$/, ROW = 'ae-ts-row', BOX = 'ae-ts-box', OPEN_KEY = 'ae_ts_open';
     // Portal's own elements, all seen in the page's DOM (sandbox render of Portal's bundle, Nov 2026)
     const SEL = { menu: '[data-testid="store-time-sheet-store-filter"]', label: '[data-testid="store-time-sheet-period-label"]', exportBtn: '[data-testid="store-time-sheet-export-csv"]',
