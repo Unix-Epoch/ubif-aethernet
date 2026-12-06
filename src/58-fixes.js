@@ -147,6 +147,21 @@
     draft PO with a line for that SKU and part name (Metadata.PartName). The item is a copy of Portal's own menu item
     (Portal's menu: <button data-testid="option-<id>"> in
     [data-testid="action-menu-section"], drawn each time the menu opens).
+
+  - poColumns: a PO's lines table always shows every column. Portal's table
+    (components bundle, the non-AUI DataTable) ranks its columns (primary and
+    actions 1, then each column's `priority`, none last), measures each at
+    max-content and hides the ranks that don't fit (setColumnVisibility on its
+    TanStack table, re-run by a ResizeObserver). The PO table's ranks are Price
+    1, Quantity and Subtotal 2, Shipped / Distro avail / Store avail 3, so a
+    narrow window (left menu and vendor panel open) lost Quantity and Subtotal.
+    Most of Portal's other tables turn this off (disableResponsiveHiding); the
+    PO table doesn't. A page script finds the table's instance through React's
+    fiber (the useReactTable hook's { current: table }) and makes its
+    setColumnVisibility show every column, so the table keeps its natural width
+    and Portal's own horizontal scroll (overflow-x: auto around a
+    min-width: max-content table) takes over only when that doesn't fit.
+    PO pages only (/boh/inventory/purchase-orders/<PO>).
 */
 AE.fixesInfo = [
   ['logoLink', 'Logo link', 'Restores the ability to right click or middle click the UBIF logo in the top left to open a new tab.'],
@@ -176,6 +191,7 @@ AE.fixesInfo = [
       h('input', { type: 'checkbox', checked: !!s.fixes.scanDebug, onchange: (e) => { s.fixes.scanDebug = e.target.checked; } }),
       'Show scan debugging (a log of every scan, bottom right; to find out why a scan didn\'t work)'))],
   ['viewPo', 'View PO', 'On a work order, each part\'s ⋮ menu gets View PO, which opens the purchase order the part came in on.'],
+  ['poColumns', 'Full PO table', 'A purchase order always shows every column (Quantity, Subtotal and the rest). If the window is too narrow for all of them, the table scrolls sideways.'],
 ];
 
 AE.shard({
@@ -655,6 +671,48 @@ AE.shard({
             const g = genericOf(row);
             if (g) place(view, () => genericPo(g.sku, g.name));
           }
+        });
+      },
+      poColumns() {
+        const EVENT = 'aethernet:po-columns';
+        const PO_PAGE = /^\/boh\/inventory\/purchase-orders\/[^/]+/;
+        // React's fiber and the table instance live in the page, so a tiny page script does the work. Plain string: see Glamour.
+        const hook = () => {
+          if (document.getElementById('ae-po-columns-hook')) return;
+          const s = document.createElement('script');
+          s.id = 'ae-po-columns-hook';
+          s.textContent = [
+            '(function (evt) {',
+            // The TanStack table behind a [data-testid="table"]: Portal's DataTable keeps it in a useState hook as { current: table }.
+            '  function tableOf(el) {',
+            '    var k = Object.keys(el).find(function (k) { return k.indexOf("__reactFiber$") === 0; });',
+            '    for (var f = k && el[k], n = 0; f && n < 8; f = f.return, n++) {',
+            '      for (var h = f.memoizedState, i = 0; h && typeof h === "object" && "next" in h && i < 60; h = h.next, i++) {',
+            '        var t = h.memoizedState && h.memoizedState.current;',
+            '        if (t && typeof t.setColumnVisibility === "function" && typeof t.getAllLeafColumns === "function" && typeof t.getState === "function") return t;',
+            '      }',
+            '    }',
+            '    return null;',
+            '  }',
+            '  var hidden = function (t) { var v = t.getState().columnVisibility || {}; return Object.keys(v).some(function (k) { return v[k] === false; }); };',
+            '  document.addEventListener(evt, function () {',
+            '    document.querySelectorAll("[data-testid=\\"table\\"]").forEach(function (el) {',
+            '      var t = tableOf(el); if (!t || t.__aeAllColumns) return;',
+            '      var set = t.setColumnVisibility;',
+            // Portal's resize check asks to hide columns: every column stays shown instead.
+            '      t.setColumnVisibility = function () { if (hidden(t)) set.call(t, {}); };',
+            '      t.__aeAllColumns = true;',
+            '      if (hidden(t)) set.call(t, {});',
+            '    });',
+            '  });',
+            '})(' + JSON.stringify(EVENT) + ');',
+          ].join('\n');
+          (document.head || document.documentElement).append(s);
+        };
+        AE.onDom(() => {
+          if (!PO_PAGE.test(location.pathname) || !document.querySelector('[data-testid="table"]')) return;
+          hook();
+          document.dispatchEvent(new CustomEvent(EVENT));
         });
       },
       autoNotes() {
