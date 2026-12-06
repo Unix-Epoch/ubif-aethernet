@@ -14,12 +14,15 @@
     DELETE /api/boh/purchase-order-lines/{po}/{line}
     GET /api/boh/purchase-orders/{po}  (PurchaseOrderLinesV2: LineNumber, ItemNumber, OrderedPurchaseQuantity, PurchasePrice)
     POST /api/boh/purchase-orders?pageSize=50&page=1&searchTerm=<po> { orderType: 'draft' }  (Portal's Draft tab: an edit needs the PO there)
+    POST /api/boh/purchase-orders/notes { purchaseOrderNumber, noteText }   (the PO page's Notes tab; at least 10 characters)
   Writes go through write(), which refuses any other path: POST …/{po}/confirm can't be sent from here.
   Portal may cap a line at the item's "Max Enforced Quantity" for the store: what it took is read back and reported.
 
   Requests from the AI connector (tracker-worker/src/po-drafts.js) wait for a person: when any are queued, the popup also shows an
   AI order card. It lists them by date and time; the one picked is filed (a draft, or new lines on an Aethernet draft) the same way,
   and the PO number or the error goes back to the connector.
+  Who sent it (Dec 6): the admin site's Top-up tab ("Admin Order") or an AI agent, which must sign it. Both show on the card's buttons
+  and are left as a note on the PO (noteFor).
 */
 AE.topup = (() => {
   const DISTRO = '1';
@@ -28,6 +31,7 @@ AE.topup = (() => {
     ['POST', /^\/api\/boh\/purchase-order-lines\/[A-Za-z0-9]+\/multi$/],
     ['PATCH', /^\/api\/boh\/purchase-order-lines\/[A-Za-z0-9]+\/multi$/],
     ['DELETE', /^\/api\/boh\/purchase-order-lines\/[A-Za-z0-9]+\/\d+$/],
+    ['POST', /^\/api\/boh\/purchase-orders\/notes$/],
   ];
   function write(method, path, body) {
     if (/confirm/i.test(path) || !ALLOWED.some(([m, re]) => m === method && re.test(path))) throw new Error('refused: ' + method + ' ' + path);
@@ -83,6 +87,10 @@ AE.topup = (() => {
 
   // Requests from the AI connector wait until a person in Portal files one (the AI order card): any Aethernet browser at the store can
   // reach the queue, so nothing is picked up on its own.
+  // Who sent a request: the title on its button and the note left on the PO.
+  const sentBy = (q) => (q.source === 'admin' ? 'Admin Order' : q.signature ? 'AI order · ' + q.signature : 'AI order');
+  const noteFor = (q) => (q.source === 'admin' ? 'Admin Order' : (q.kind === 'edit' ? 'AI order change' : 'AI order') + (q.signature ? ', signed: ' + q.signature : ', unsigned'));
+  const addNote = (po, text) => write('POST', '/api/boh/purchase-orders/notes', { purchaseOrderNumber: po, noteText: text });
   const requests = async (store) => ((await tracker(store, 'GET', '/po-requests')) || {}).requests || [];
   // Files the request this person picked → { id, kind, po } or { id, kind, error }
   async function fileRequest(store, id) {
@@ -90,14 +98,16 @@ AE.topup = (() => {
     try {
       const out = q.kind === 'edit' ? await editDraft(q.po, q.lines) : await makeDraft(q.lines);
       await tracker(store, 'POST', '/po-request', { id: q.id, po: out.po, lines: out.lines });
-      return { id: q.id, kind: q.kind, po: out.po };
+      // The PO is made: a note that fails is reported, not a failed order.
+      const note = await addNote(out.po, noteFor(q)).then(() => null, (e) => String((e && e.message) || e));
+      return { id: q.id, kind: q.kind, po: out.po, note };
     } catch (e) {
       await tracker(store, 'POST', '/po-request', { id: q.id, error: String((e && e.message) || e).slice(0, 300) }).catch(() => {});
       return { id: q.id, kind: q.kind, error: String((e && e.message) || e) };
     }
   }
 
-  return { DISTRO, write, makeDraft, editDraft, isDraft, plan, recordDraft, requests, fileRequest };
+  return { DISTRO, write, makeDraft, editDraft, isDraft, plan, recordDraft, requests, fileRequest, sentBy, noteFor };
 })();
 
 if (AE.shard) AE.shard({
@@ -109,7 +119,7 @@ if (AE.shard) AE.shard({
     const LIST_RE = /^\/boh\/inventory\/purchase-orders\/?$/;
     const PROJ = '[data-testid="purchase-order-type-projection"]', CUSTOM = '[data-testid="purchase-order-type-custom"]', CREATE = '[data-testid="purchase-order-modal-create"]';
     const PROJ_TEXT = ['Projection', 'Create a purchase order based on projected parts usage'], OUR_TEXT = ['Top-up', "Create a purchase order from Retrace's top-up list"];
-    const AI_TEXT = ['AI order', 'File a purchase order made in a chat'];
+    const AI_TEXT = ['AI order', 'File a purchase order made in a chat or on the admin site'];
     let picked = false, asked = null;
     const when = (iso) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     const parts = (q) => q.lines.reduce((a, l) => a + l.qty, 0);
@@ -249,17 +259,21 @@ if (AE.shard) AE.shard({
       };
     }
 
-    // AI orders: pick one by when it was made; only the one picked is filed.
+    // AI orders: pick one by who sent it and when; only the one picked is filed.
     async function openRequests(list) {
       AE.track('topup');
       const id = await AE.confirm({ title: 'AI order', choices: list.map((q) => ({ value: q.id,
-        label: when(q.at) + ' · ' + (q.kind === 'edit' ? q.po : parts(q) + (parts(q) === 1 ? ' part' : ' parts')) })) });
+        label: X.sentBy(q) + ' · ' + when(q.at) + ' · ' + (q.kind === 'edit' ? q.po : parts(q) + (parts(q) === 1 ? ' part' : ' parts')) })) });
       if (id == null) return;
       const busy = AE.toast('Filing AI order…', '', 'busy');
       try {
         const store = (await AE.profile()).storeId, r = await X.fileRequest(store, id);
         busy.remove();
         if (r.error) throw new Error(r.error);
+        if (r.note) {
+          const url = '/boh/inventory/purchase-orders/' + encodeURIComponent(r.po);
+          return AE.toast('Filed ' + r.po + ". Its note didn't save.", { html: '<a href="' + url + '">Open ' + AE.esc(r.po) + '</a> ' + AE.bugLink('Report a bug', { where: 'AI order note', error: r.note }) }, 'err');
+        }
         location.assign('/boh/inventory/purchase-orders/' + encodeURIComponent(r.po));
       } catch (e) {
         busy.remove();

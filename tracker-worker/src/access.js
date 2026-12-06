@@ -57,6 +57,8 @@ export const ROUTES = [
   ['POST', /^\/api\/tracker\/retrace\/verify\/(\d{1,6})\/(run|tick)$/, 'retrace', 1],   // run again, a spot-check tick 
   ['GET', /^\/api\/tracker\/retrace\/sources\/(\d{1,6})$/, 'retrace', 1],            // item sources (Distro / MS / Other) and the store's pause
   ['POST', /^\/api\/tracker\/retrace\/sources\/(\d{1,6})\/set$/, 'retrace', 1],       // mark items by hand (src/retrace-source.js setSources)
+  ['GET', /^\/api\/tracker\/retrace\/topup\/(\d{1,6})$/, 'retrace', 1],             // the top-up list and the orders sent to Portal (src/retrace-topup.js, po-drafts.js)
+  ['POST', /^\/api\/tracker\/retrace\/topup\/(\d{1,6})\/send$/, 'retrace', 1],      // Send to Portal: owner only, checked in retraceAdmin
   ['GET', /^\/api\/tracker\/retrace\/(tags|tagged)\/(\d{1,6})$/, 'retrace', 2],   // the tag list, the store's Tagged view (src/retrace-tags.js)
   ['POST', /^\/api\/tracker\/retrace\/tags\/(\d{1,6})\/(new|\d{1,12}|\d{1,12}\/remove)$/, 'retrace', 1],   // make, edit, remove a tag
   ['POST', /^\/api\/tracker\/retrace\/label\/(\d{1,6})\/[^/]{1,80}\/(tags|notes|notes\/\d{1,12}\/remove)$/, 'retrace', 1],   // a label's tags, a note, take a note down

@@ -1,7 +1,7 @@
 // Retrace top-up (Dec 5, 2026; src/retrace-topup.js): the plan's rules on plain facts, then GET /retrace/topup on local D1. Invented data.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { setup } from './mobile-helpers.mjs';
+import { setup, OWNER } from './mobile-helpers.mjs';
 import { plan, stock, poLines, DAYS } from '../src/retrace-topup.js';
 
 const NOW = Date.parse('2026-12-05T20:00:00.000Z');
@@ -77,5 +77,24 @@ await test('GET /retrace/topup', async () => {
   // 6 in 28 days, snapshot rows left out: 6/28 x 14 = 3, 1 available → 2. MS and Accessories items never listed.
   assert.deepEqual(r.j.lines.map((x) => [x.item, x.qty, x.used28]), [['100001', 2, 6]]);
   assert.equal((await call('POST', '/v1/914/tracker/retrace/topup')).status, 404);
+});
+await test("admin site: the plan, and the owner's Send to Portal (an Admin Order request, nothing in Portal yet)", async () => {
+  const { env, admin } = T, VIEW = 'viewer@x.com';
+  await env.TR.prepare("INSERT INTO people (email, name, scope, stores, pages, details, added_at) VALUES (?, 'Viewer', 'stores', '[914]', '[\"retrace\"]', 0, ?)").bind(VIEW, new Date().toISOString()).run();
+  let r = await admin(OWNER, 'GET', '/retrace/topup/914');
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  assert.deepEqual(r.j.plan.lines.map((x) => x.item), ['100001']); assert.equal(r.j.send, true); assert.deepEqual(r.j.requests, []);
+  r = await admin(VIEW, 'GET', '/retrace/topup/914');
+  assert.equal(r.status, 200); assert.equal(r.j.send, false, 'only the owner sends');
+  assert.equal((await admin(VIEW, 'POST', '/retrace/topup/914/send', { lines: [{ item: '100001', qty: 2 }] })).status, 403);
+  assert.equal((await admin(OWNER, 'POST', '/retrace/topup/914/send', { lines: [] })).status, 400);
+  r = await admin(OWNER, 'POST', '/retrace/topup/914/send', { lines: [{ item: '100001', qty: 2 }] });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  assert.equal(r.j.request.source, 'admin'); assert.equal(r.j.request.signature, null); assert.equal(r.j.request.status, 'pending');
+  assert.deepEqual(r.j.requests.map((x) => x.id), [r.j.request.id]);
+  const q = (await T.call('GET', '/v1/914/tracker/retrace/po-requests')).j.requests;
+  assert.deepEqual(q.map((x) => [x.source, x.signature]), [['admin', null]], 'the store browser sees an Admin Order');
+  assert.equal((await admin(OWNER, 'GET', '/retrace/topup/326')).status, 200, 'the owner sees every store');
+  assert.equal((await admin(VIEW, 'GET', '/retrace/topup/326')).status, 403);
 });
 await T.dispose();

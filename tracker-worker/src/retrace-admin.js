@@ -54,6 +54,9 @@
         the label changed or a diff saw it change) | recheck (queued again); the same tests as the Stale histories check (retrace-verify.js
         QUEUE_REASON). counts / items follow the item filter, not the reason; total follows both. being_read: labels with an unexpired claim;
         read_10min: histories read in the last 10 minutes; eta_min: the queue at PER_PASS.histories a pass, in whole passes. limit ≤ 200 (50). Read only.
+  GET  /retrace/topup/:store        → { plan: retrace-topup.js topup(), requests: po-drafts.js listRequests() (newest first), send: owner? }
+  POST /retrace/topup/:store/send { lines: [{ item, qty }] }   → { request, requests }   owner only: queues an "Admin Order" (po-drafts.js,
+        source admin) that someone at the store files in Portal with the AI order card. Never a PO by itself, never a confirm.
   GET /retrace/coverage?store=       → { stores: [{ store, labels, histories, backlog, claimed, items, movements,
         last_history_at, last_sweep_at, last_sweep, progress }] } for the stores the person can see; with ?store= only that store's row is
         worked out (the page polls it so; without, every store the person can see: the store switcher's first load). progress is kept for
@@ -66,6 +69,8 @@ import { woPartsView } from './retrace-wo-parts.js';
 import { verifyRun, verifyView, verifyTick, QUEUE_REASON, QUEUE_SINCE } from './retrace-verify.js';
 import { cleanLabel, KINDS, isoAt } from './retrace.js';
 import { nowCols, rowNow, nowCountsStmt, nowCountsRows, nowCounts, availRes } from './retrace-now.js';
+import { topup } from './retrace-topup.js';
+import { fileRequest, listRequests } from './po-drafts.js';
 import { sourcesView, itemSource, setSources, effective, SOURCES, IN_SCOPE } from './retrace-source.js';
 import { listTags, marksFor, labelMarks, createTag, editTag, removeTag, setLabelTags, addNote, removeNote, taggedView, labelAt } from './retrace-tags.js';
 import { LAST_SWEEP, PASS_MIN, PER_PASS, QUEUE_ORDER, cachedProgress, unesc } from './retrace-core.js';
@@ -140,6 +145,21 @@ async function sourcesRoute({ req, env, T, q, email, H, m, store }) {
   const r = await setSources(T, env, items, b.source, email || null, new Date().toISOString());
   await H.log(env, email, 'retrace:source', store, null, (b.source || 'reset') + ' ' + items.slice(0, 20).join(',') + (items.length > 20 ? ' +' + (items.length - 20) : ''));
   return json(Object.assign(r, await sourcesView(T, store, clean(b.view, 20) || 'all')), 200, false);
+}
+
+// Top-up (retrace-topup.js) and the admin site's orders (po-drafts.js, source admin): see GET/POST /retrace/topup above.
+async function topupRoute({ req, env, T, me, email, H, m, store }) {
+  if (!m[2]) {
+    await H.log(env, email, 'retrace:topup', store);
+    return json({ plan: await topup(T, store), requests: await listRequests(T, store), send: !!me.owner }, 200, false);
+  }
+  if (!me.owner) return fail(403, 'only the owner can send orders', false);
+  const b = await readJson(req, 20000);
+  let request;
+  try { request = await fileRequest(T, store, { kind: 'create', lines: b && b.lines, source: 'admin' }, email); }
+  catch (e) { if (e && e.status === 400) return fail(400, e.message, false); throw e; }
+  await H.log(env, email, 'retrace:topup-send', store, null, request.id + ' · ' + request.lines.length + ' lines');
+  return json({ request, requests: await listRequests(T, store) }, 200, false);
 }
 
 // One work order's parts and labels (retrace-wo-parts.js woPartsView): a work order view, so page 'wos' too (the gate checked 'retrace').
@@ -443,6 +463,7 @@ const labelMarkRoute = caught(async ({ req, env, T, me, email, H, m, store }) =>
 const ROUTES = [
   { re: /^\/retrace\/verify\/(\d{1,6})(?:\/(run|tick))?$/, store: 'path', method: (m) => (m[2] ? 'POST' : 'GET'), run: verifyRoute },
   { re: /^\/retrace\/sources\/(\d{1,6})(\/set)?$/, store: 'path', method: (m) => (m[2] ? 'POST' : 'GET'), run: sourcesRoute },
+  { re: /^\/retrace\/topup\/(\d{1,6})(\/send)?$/, store: 'path', method: (m) => (m[2] ? 'POST' : 'GET'), run: topupRoute },
   { re: /^\/retrace\/wo\/(\d{1,6})\/(\d{1,12})$/, store: 'path', run: woRoute },
   { re: /^\/retrace\/queue\/(\d{1,6})$/, store: 'path', run: queueRoute },
   { re: /^\/retrace\/item\/(\d{1,6})\/([^/]{1,80})$/, store: 'path', run: itemRoute },
