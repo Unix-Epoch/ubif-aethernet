@@ -304,16 +304,19 @@ assert.match(nr.content[0].text, /waiting for approval/);
 
 // ---- draft POs: the owner files requests; a store browser claims and finishes them (po-drafts.js). Never a confirm anywhere.
 {
-  let d = await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 2 }, { item: '100002', qty: 1 }] });
+  let d = await tool(ownerTok, 'draft_purchase_order', { signature: 'Claude Test', lines: [{ item: '100001', qty: 2 }, { item: '100002', qty: 1 }] });
   assert.equal(d.isError, false, d.content[0].text);
   const req1 = data(d).request; assert.equal(req1.status, 'pending'); assert.equal(req1.kind, 'create');
-  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 0 }] })).isError, true, 'create needs qty >= 1');
-  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 1 }, { item: '100001', qty: 2 }] })).isError, true, 'an item once');
-  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '<x>', qty: 1 }] })).isError, true);
-  assert.equal((await tool(ownerTok, 'edit_draft_purchase_order', { po: 'UBFPO000000123', lines: [{ item: '100001', qty: 0 }] })).isError, true, 'only drafts Aethernet made');
+  assert.equal(req1.source, 'ai'); assert.equal(req1.signature, 'Claude Test');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 1 }] })).isError, true, 'an AI must sign');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { signature: ' x ', lines: [{ item: '100001', qty: 1 }] })).isError, true, 'a real signature');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { signature: 'Claude Test', lines: [{ item: '100001', qty: 0 }] })).isError, true, 'create needs qty >= 1');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { signature: 'Claude Test', lines: [{ item: '100001', qty: 1 }, { item: '100001', qty: 2 }] })).isError, true, 'an item once');
+  assert.equal((await tool(ownerTok, 'draft_purchase_order', { signature: 'Claude Test', lines: [{ item: '<x>', qty: 1 }] })).isError, true);
+  assert.equal((await tool(ownerTok, 'edit_draft_purchase_order', { signature: 'Claude Test', po: 'UBFPO000000123', lines: [{ item: '100001', qty: 0 }] })).isError, true, 'only drafts Aethernet made');
   // the store browser: claim → made → recorded as Aethernet's draft
   let p = await T.call('GET', '/v1/914/tracker/retrace/po-requests');
-  assert.deepEqual(p.j.requests.map((x) => x.id), [req1.id]); assert.ok(p.j.requests[0].at);
+  assert.deepEqual(p.j.requests.map((x) => x.id), [req1.id]); assert.ok(p.j.requests[0].at); assert.equal(p.j.requests[0].signature, 'Claude Test');
   let c = await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: req1.id, by: 'test' });
   assert.equal(c.j.request.id, req1.id); assert.deepEqual(c.j.request.lines, [{ item: '100001', qty: 2 }, { item: '100002', qty: 1 }]);
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: req1.id })).status, 400, 'claimed once');
@@ -322,7 +325,7 @@ assert.match(nr.content[0].text, /waiting for approval/);
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-request', { id: req1.id, po: 'UBFPO000900001', lines: [{ item: '100001', qty: 2, asked: 2 }] })).status, 200);
   const list = data(await tool(ownerTok, 'draft_requests', {})).requests;
   assert.equal(list[0].status, 'done'); assert.equal(list[0].result.po, 'UBFPO000900001');
-  d = await tool(ownerTok, 'edit_draft_purchase_order', { po: 'ubfpo000900001', lines: [{ item: '100002', qty: 0 }, { item: '100003', qty: 3 }] });
+  d = await tool(ownerTok, 'edit_draft_purchase_order', { signature: 'Claude Test', po: 'ubfpo000900001', lines: [{ item: '100002', qty: 0 }, { item: '100003', qty: 3 }] });
   assert.equal(d.isError, false, d.content[0].text); assert.equal(data(d).request.po, 'UBFPO000900001');
   p = await T.call('GET', '/v1/914/tracker/retrace/po-requests');
   c = await T.call('POST', '/v1/914/tracker/retrace/po-request/claim', { id: p.j.requests[0].id });
@@ -334,7 +337,7 @@ assert.match(nr.content[0].text, /waiting for approval/);
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-draft', { po: 'UBFPO000900002' })).status, 200);
   assert.equal((await T.call('POST', '/v1/914/tracker/retrace/po-draft', { po: 'x' })).status, 400);
   // requests nobody picks up expire
-  d = data(await tool(ownerTok, 'draft_purchase_order', { lines: [{ item: '100001', qty: 1 }] })).request;
+  d = data(await tool(ownerTok, 'draft_purchase_order', { signature: 'Claude Test', lines: [{ item: '100001', qty: 1 }] })).request;
   await env.TR.prepare("UPDATE po_requests SET at = '2020-01-01T00:00:00.000Z' WHERE id = ?").bind(d.id).run();
   assert.deepEqual((await T.call('GET', '/v1/914/tracker/retrace/po-requests')).j.requests, []);
   assert.equal(data(await tool(ownerTok, 'draft_requests', {})).requests[0].status, 'expired');

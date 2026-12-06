@@ -4,7 +4,7 @@ import fs from 'fs';
 import vm from 'vm';
 import assert from 'assert/strict';
 
-function make({ drafts = ['UBFPO000900001'], cap = {} } = {}) {
+function make({ drafts = ['UBFPO000900001'], cap = {}, noteFails = false } = {}) {
   const calls = [], tracker = [], state = { lines: [], next: 1 };
   const AE = {
     api: async (method, path, body) => {
@@ -13,6 +13,7 @@ function make({ drafts = ['UBFPO000900001'], cap = {} } = {}) {
       if (method === 'POST' && /\/multi$/.test(path)) { for (const l of body.itemLines) state.lines.push({ LineNumber: state.next++, ItemNumber: l.itemNumber, OrderedPurchaseQuantity: Math.min(l.quantity, cap[l.itemNumber] ?? 99), PurchasePrice: 10 }); return {}; }
       if (method === 'PATCH') { for (const u of body.lineUpdates) state.lines.find((l) => l.LineNumber === u.LineNumber).OrderedPurchaseQuantity = u.OrderedPurchaseQuantity; return {}; }
       if (method === 'DELETE') { const n = Number(path.split('/').pop()); state.lines = state.lines.filter((l) => l.LineNumber !== n); return {}; }
+      if (method === 'POST' && path === '/api/boh/purchase-orders/notes') { if (noteFails) throw new Error('HTTP 500'); return {}; }
       if (method === 'POST' && path.startsWith('/api/boh/purchase-orders?')) return { value: drafts.map((p) => ({ PurchaseOrderNumber: p })) };
       if (method === 'GET') return { PurchaseOrderNumber: 'UBFPO000900001', PurchaseOrderLinesV2: JSON.parse(JSON.stringify(state.lines)) };
       throw new Error('unexpected ' + method + ' ' + path);
@@ -69,19 +70,39 @@ await t('write() refuses anything else, a confirm above all', async () => {
 
 await t('AI orders: listed, then only the one picked is claimed, filed and reported; failures reported', async () => {
   const { X, tracker, calls } = make();
-  const queued = [{ id: 7, kind: 'create', po: null, lines: [{ item: '100001', qty: 1 }], at: '2026-12-05T23:00:00Z' }, { id: 8, kind: 'edit', po: 'UBFPO000999999', lines: [{ item: '100001', qty: 1 }], at: '2026-12-05T23:10:00Z' }];
+  const queued = [{ id: 7, kind: 'create', po: null, lines: [{ item: '100001', qty: 1 }], at: '2026-12-05T23:00:00Z', source: 'ai', signature: 'Claude Test' }, { id: 8, kind: 'edit', po: 'UBFPO000999999', lines: [{ item: '100001', qty: 1 }], at: '2026-12-05T23:10:00Z' }];
   tracker.answer = (m, p) => (m === 'GET' ? { requests: queued } : /claim$/.test(p) ? { request: queued.find((q) => q.id === tracker.at(-1).body.id) } : { ok: true });
   assert.deepEqual((await X.requests(914)).map((q) => q.id), [7, 8]);
   assert.equal(tracker[0].path, '/v1/914/tracker/retrace/po-requests');
   assert.equal(calls.length, 0, 'listing touches nothing in Portal');
   tracker.length = 0;
-  assert.deepEqual(JSON.parse(JSON.stringify(await X.fileRequest(914, 7))), { id: 7, kind: 'create', po: 'UBFPO000900001' });
+  assert.deepEqual(JSON.parse(JSON.stringify(await X.fileRequest(914, 7))), { id: 7, kind: 'create', po: 'UBFPO000900001', note: null });
+  assert.deepEqual(writes(calls).at(-1), { method: 'POST', path: '/api/boh/purchase-orders/notes', body: { purchaseOrderNumber: 'UBFPO000900001', noteText: 'AI order, signed: Claude Test' } }, 'signed note on the PO');
   assert.deepEqual(JSON.parse(JSON.stringify(tracker.map((c) => [c.method, c.path]))), [['POST', '/v1/914/tracker/retrace/po-request/claim'], ['POST', '/v1/914/tracker/retrace/po-request']]);
   assert.deepEqual(JSON.parse(JSON.stringify(tracker[1].body)), { id: 7, po: 'UBFPO000900001', lines: [{ item: '100001', qty: 1, asked: 1 }] });
   tracker.length = 0;
   const r = await X.fileRequest(914, 8);
   assert.match(r.error, /not a draft/);
   assert.deepEqual(JSON.parse(JSON.stringify(tracker[1].body)), { id: 8, error: 'UBFPO000999999 is not a draft' });
+});
+
+await t('who sent it: the button title and the PO note (at least 10 characters for Portal)', async () => {
+  const { X } = make();
+  const admin = { source: 'admin', kind: 'create' }, ai = { source: 'ai', kind: 'create', signature: 'Claude Opus 5.5' };
+  assert.equal(X.sentBy(admin), 'Admin Order'); assert.equal(X.noteFor(admin), 'Admin Order');
+  assert.equal(X.sentBy(ai), 'AI order · Claude Opus 5.5'); assert.equal(X.noteFor(ai), 'AI order, signed: Claude Opus 5.5');
+  assert.equal(X.noteFor({ ...ai, kind: 'edit' }), 'AI order change, signed: Claude Opus 5.5');
+  assert.equal(X.sentBy({ kind: 'create' }), 'AI order', 'requests from before signatures');
+  for (const q of [admin, ai, { kind: 'create' }, { kind: 'edit' }]) assert.ok(X.noteFor(q).length >= 10);
+});
+
+await t('a note that fails leaves the order filed and says so', async () => {
+  const { X, tracker } = make({ noteFails: true });
+  const q = { id: 9, kind: 'create', po: null, lines: [{ item: '100001', qty: 1 }], source: 'admin' };
+  tracker.answer = (m, p) => (/claim$/.test(p) ? { request: q } : { ok: true });
+  const r = JSON.parse(JSON.stringify(await X.fileRequest(914, 9)));
+  assert.equal(r.po, 'UBFPO000900001'); assert.match(r.note, /500/); assert.equal(r.error, undefined);
+  assert.equal(tracker[1].body.po, 'UBFPO000900001', 'reported as done');
 });
 
 console.log(n + ' passed');

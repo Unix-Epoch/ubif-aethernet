@@ -584,7 +584,8 @@ CREATE TABLE IF NOT EXISTS po_requests (
   by TEXT, at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   claimed_until TEXT, claimed_by TEXT,
-  result TEXT, done_at TEXT
+  result TEXT, done_at TEXT,
+  source TEXT, signature TEXT   -- 2026-12-06: ai | admin, and the AI agent's signature
 );
 CREATE INDEX IF NOT EXISTS po_requests_store ON po_requests (store, status, at);
 -- Draft POs Aethernet made (the Top-up card or a request): the only POs a request may edit.

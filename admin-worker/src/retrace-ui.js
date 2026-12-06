@@ -113,6 +113,9 @@ const CSS = `
 .rt .qrec{margin:0;padding:12px 16px 4px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:400}
 .rt .legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--soft);padding:8px 14px 12px}
 .rt .seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px;gap:2px}
+.rt .tu td.n,.rt .tu th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} .rt .tu td{vertical-align:middle} .rt .tu tr.skip td{color:var(--soft)}
+.rt .step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden} .rt .step button{width:26px;height:26px;border:0;background:var(--hd);cursor:pointer;font-weight:700} .rt .step span{min-width:30px;text-align:center;font-variant-numeric:tabular-nums;font-weight:700}
+.rt .tot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 14px;background:var(--hd);border-top:1px solid var(--line);font-size:13px;border-radius:0 0 12px 12px} .rt .tot .r{margin-left:auto} .rt .tot b.big{font-size:18px;font-variant-numeric:tabular-nums}
 .rt .seg button{height:26px;padding:0 12px;border:0;border-radius:999px;background:none;font-size:12.5px;cursor:pointer;color:var(--soft)} .rt .seg button.on{background:var(--ps);color:var(--p);font-weight:700}
 .rt .st{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
 .rt .st.open{background:var(--warn);color:var(--warnf)} .rt .st.done{background:var(--ok);color:var(--okf)} .rt .st.draft{background:var(--line);color:var(--soft)} .rt .st.bad{background:var(--errs);color:var(--err)}
@@ -249,7 +252,7 @@ const tagChip = (t, extra) => ui.h('span', { class: 'tag', style: '--c:' + (TAG_
 function saveHash() {
   const p = new URLSearchParams();
   if (S.store != null) p.set('store', S.store);
-  if (S.view === 'pos' || S.view === 'tagged') p.set('view', S.view);
+  if (S.view === 'pos' || S.view === 'tagged' || S.view === 'topup') p.set('view', S.view);
   if (S.view === 'tagged' && S.tagF) p.set('tag', S.tagF);
   if (S.po && el.po && !el.po.hidden) p.set('po', S.po); else if (S.item) p.set('item', S.item);
   if (S.label) p.set('label', S.label);
@@ -273,7 +276,7 @@ export async function draw(m, helpers) {
   const want = Number(params.get('store'));
   if (want && ids.has(want)) S.store = want;
   if (S.store == null || !ids.has(S.store)) S.store = ids.has(914) ? 914 : S.stores.length ? S.stores[0].store : null;
-  if (params.get('view') === 'pos' || params.get('view') === 'tagged') S.view = params.get('view');
+  if (['pos', 'tagged', 'topup'].includes(params.get('view'))) S.view = params.get('view');
   if (params.get('tag')) S.tagF = Number(params.get('tag')) || null;
   if (S.store == null) {
     return m.replaceChildren(h('div', { class: 'rt' }, emptyCard('No stores to show yet', 'Retrace fills in per store as Aethernet runs in a store browser. Stores you can see will show up here once they have.')));
@@ -547,7 +550,7 @@ async function openQueue() { if (!S.qopen) await toggleQueue(); el.queue.scrollI
 // ------------------------------------------------------------------ store: list + right side
 async function switchStore(st) {
   S.store = st; S.item = null; S.po = null; S.data = null; S.label = null; S.results = null; S.q = ''; el.q.value = '';
-  S.src = 'all'; S.srcData = null; S.sel = new Set(); el.pause.hidden = true; S.tagged = null; S.tagF = null; S.manage = false;
+  S.src = 'all'; S.srcData = null; S.sel = new Set(); el.pause.hidden = true; S.tagged = null; S.tu = null; S.tagF = null; S.manage = false;
   S.vopen = false; S.verify = null; el.verify.hidden = true;
   S.qopen = false; S.queue = null; S.qreason = 'all'; S.qitem = ''; el.queue.hidden = true;
   closeDrawer(); drawHealth(); refreshStrip();
@@ -573,6 +576,7 @@ async function loadStore(want) {
       el.list = h('div', { class: 'items' })),
     h('div', null, el.item = h('div', { class: 'rcard' }), el.po = h('div', { class: 'rcard', hidden: true }))));
   if (S.view === 'tagged' && !want.po && !want.item) { await openTagged(); if (want.label) openLabel(want.label); return; }
+  if (S.view === 'topup' && !want.po && !want.item) { await openTopup(); if (want.label) openLabel(want.label); return; }
   if (want.po) { drawList(); await openPo(want.po); }
   else {
     drawList();
@@ -585,12 +589,13 @@ async function loadStore(want) {
 // Items · Purchase orders · Tagged (one per card that shows it: the list card, and the Tagged view's own).
 function segEl() {
   const b = (v, t) => ui.h('button', { type: 'button', 'data-v': v, onclick: () => setView(v) }, t);
-  const seg = ui.h('span', { class: 'seg' }, b('items', 'Items'), b('pos', 'Purchase orders'), b('tagged', 'Tagged'));
+  const seg = ui.h('span', { class: 'seg' }, b('items', 'Items'), b('pos', 'Purchase orders'), b('tagged', 'Tagged'), b('topup', 'Top-up'));
   (el.segs || (el.segs = [])).push(seg);
   return seg;
 }
 function setView(v) {
   if (v === 'tagged') { S.results = null; S.q = ''; el.q.value = ''; return openTagged(); }
+  if (v === 'topup') { S.results = null; S.q = ''; el.q.value = ''; return openTopup(); }
   el.tagged.hidden = true; el.grid.hidden = false;
   S.view = v; S.results = null; S.q = ''; el.q.value = '';
   drawList();
@@ -744,7 +749,7 @@ function sourceRow(d) {
 // ------------------------------------------------------------------ search
 async function search(q) {
   S.q = q;
-  if (q && S.view === 'tagged') { S.view = 'items'; el.tagged.hidden = true; el.grid.hidden = false; }
+  if (q && (S.view === 'tagged' || S.view === 'topup')) { S.view = 'items'; el.tagged.hidden = true; el.grid.hidden = false; }
   if (!q) { S.results = null; drawList(); return; }
   if (q.length < 2) return ui.toast('Type at least 2 characters');
   try { S.results = await ui.api('GET', '/tracker/retrace/search?store=' + S.store + '&q=' + encodeURIComponent(q)); }
@@ -795,7 +800,7 @@ function serialsQuery(offset) {
 }
 async function openItem(item) {
   const h = ui.h;
-  if (el.grid && el.grid.hidden) { el.grid.hidden = false; el.tagged.hidden = true; if (S.view === 'tagged') S.view = 'items'; }
+  if (el.grid && el.grid.hidden) { el.grid.hidden = false; el.tagged.hidden = true; if (S.view === 'tagged' || S.view === 'topup') S.view = 'items'; }
   if (el.po) el.po.hidden = true;
   el.item.hidden = false;
   if (!item) { el.item.replaceChildren(h('div', { class: 'rnote' }, 'No item movements at this store yet.')); saveHash(); return; }
@@ -1095,6 +1100,79 @@ function drawTagged() {
         h('td', { class: 'ln' }, r.note ? [r.note.text.length > 120 ? r.note.text.slice(0, 118) + '…' : r.note.text, ' ', h('span', { class: 'rsoft rsm' }, dayOnly(r.note.at))] : h('span', { class: 'rsoft' }, '—'))))
         : [h('tr', null, h('td', { colspan: 5, class: 'rsoft', style: 'padding:18px 10px' }, 'No tagged serials at this store yet.'))]))));
 }
+// ------------------------------------------------------------------ top-up (tracker-worker/src/retrace-topup.js, po-drafts.js)
+// What the store should order from Distro, and (owner) Send to Portal: an "Admin Order" request someone at the store files with the AI order card.
+// Shares the wide card with Tagged (el.tagged).
+const MAX_QTY = 50;
+async function openTopup() {
+  S.view = 'topup';
+  el.grid.hidden = true; el.tagged.hidden = false;
+  drawList();
+  el.tagged.replaceChildren(ui.h('div', { class: 'loading' }, 'Loading…'));
+  const st = S.store;
+  try {
+    const j = await ui.api('GET', '/tracker/retrace/topup/' + st);
+    if (st !== S.store || S.view !== 'topup') return;
+    S.tu = { plan: j.plan, requests: j.requests, send: j.send, busy: false,
+      pick: new Map(j.plan.lines.map((x) => [x.item, { on: !x.skip, qty: Math.max(0, Math.min(MAX_QTY, x.qty)) }])) };
+  } catch (e) { el.tagged.replaceChildren(ui.h('div', { class: 'rnote' }, "Couldn't load: " + e.message)); return; }
+  drawTopup(); saveHash();
+}
+const SENT_LOOK = { pending: ['Waiting for Portal', 'open'], working: ['Filing', 'open'], done: ['Filed', 'done'], failed: ['Failed', 'bad'], expired: ['Expired', 'draft'] };
+const sentBy = (r) => (r.source === 'admin' ? 'Admin Order' : 'AI order' + (r.signature ? ' · ' + r.signature : ''));
+function drawTopup() {
+  const h = ui.h, t = S.tu, lines = t.plan.lines;
+  el.segs = el.segs.filter((x) => x.isConnected);
+  const seg = segEl();
+  for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === 'topup');
+  const picked = lines.filter((x) => { const p = t.pick.get(x.item); return p.on && p.qty > 0; });
+  const total = picked.reduce((n, x) => n + t.pick.get(x.item).qty * (x.price || 0), 0), units = picked.reduce((n, x) => n + t.pick.get(x.item).qty, 0);
+  const set = (item, f) => { Object.assign(t.pick.get(item), f); drawTopup(); };
+  const row = (x) => {
+    const p = t.pick.get(x.item), skip = x.skip ? h('span', { class: 'kd ' + (x.skip === 'jit' ? 'q' : 'bad') }, x.skip === 'jit' ? 'JIT' : 'Not filled') : null;
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Order ' + (x.name || x.item), onchange: (e) => set(x.item, { on: e.target.checked, qty: e.target.checked && !p.qty ? 1 : p.qty }) });
+    box.checked = p.on; box.disabled = !t.send;
+    return h('tr', { class: p.on ? null : 'skip' },
+      h('td', null, box), h('td', null, x.name || 'Item ' + x.item, ' ', h('span', { class: 'mono rsoft' }, x.item)),
+      h('td', { class: 'n' }, num(x.used28)), h('td', { class: 'n' }, num(x.available)), h('td', { class: 'n' }, num(x.onOrder)), h('td', { class: 'n' }, money(x.price)),
+      h('td', null, p.on && t.send ? h('span', { class: 'step' },
+        h('button', { type: 'button', 'aria-label': 'Less', onclick: () => set(x.item, { qty: Math.max(0, p.qty - 1) }) }, '−'), h('span', null, String(p.qty)),
+        h('button', { type: 'button', 'aria-label': 'More', onclick: () => set(x.item, { qty: Math.min(MAX_QTY, p.qty + 1) }) }, '+')) : skip || (p.on ? String(p.qty) : null)),
+      h('td', { class: 'n' }, p.on && p.qty ? money(p.qty * (x.price || 0)) : ''));
+  };
+  el.tagged.replaceChildren(h('div', { class: 'tu' },
+    h('div', { class: 'chd' }, seg, h('span', { class: 'r rsoft rsm' }, t.plan.days + ' days · ' + shortWhen(t.plan.at))),
+    lines.length ? h('div', { class: 'tw' }, h('table', null,
+      h('thead', null, h('tr', null, h('th'), h('th', null, 'Item'), ['Used 4 wk', 'Available', 'On order', 'Price'].map((x) => h('th', { class: 'n' }, x)), h('th', null, 'Order'), h('th', { class: 'n' }, 'Subtotal'))),
+      h('tbody', null, lines.map(row))))
+      : h('div', { class: 'rnote' }, 'Nothing to top up.'),
+    lines.length ? h('div', { class: 'tot' }, h('span', null, picked.length + ' parts · ' + units + ' units'), h('b', { class: 'big' }, money(total)),
+      t.send ? h('span', { class: 'r' }, h('button', { class: 'vbtn p', type: 'button', disabled: t.busy || !picked.length ? '' : null, onclick: sendTopup }, 'Send to Portal')) : null) : null,
+    t.requests.length ? [h('div', { class: 'chd', style: 'border-top:1px solid var(--line)' }, h('b', null, 'Sent to Portal')),
+      h('div', { class: 'tw' }, h('table', null,
+        h('thead', null, h('tr', null, ['Sent', 'From', 'Parts', 'Status', 'PO'].map((x) => h('th', null, x)))),
+        h('tbody', null, t.requests.map((r) => {
+          const [label, cls] = r.kind === 'edit' && r.status === 'done' ? ['Changed', 'done'] : SENT_LOOK[r.status] || [r.status, 'draft'];
+          const po = (r.result && r.result.po) || r.po;
+          return h('tr', null, h('td', { class: 'nw' }, when(r.at)), h('td', null, sentBy(r)), h('td', null, r.lines.length + (r.kind === 'edit' ? ' changes' : ' parts')),
+            h('td', null, h('span', { class: 'st ' + cls, title: r.result && r.result.error ? r.result.error : null }, label)),
+            h('td', null, po ? h('a', { class: 'ref', onclick: () => openPo(po) }, po) : ''));
+        }))))] : null));
+}
+async function sendTopup() {
+  const t = S.tu, st = S.store;
+  const lines = t.plan.lines.map((x) => ({ item: x.item, qty: t.pick.get(x.item).on ? t.pick.get(x.item).qty : 0 })).filter((x) => x.qty > 0);
+  if (!lines.length) return;
+  t.busy = true; drawTopup();
+  try {
+    const j = await ui.api('POST', '/tracker/retrace/topup/' + st + '/send', { lines });
+    if (st !== S.store || S.tu !== t) return;
+    t.requests = j.requests;
+    ui.toast('Sent. Open AI order in Portal to file it.');
+  } catch (e) { ui.toast("Couldn't send: " + e.message); }
+  t.busy = false; if (S.tu === t && S.view === 'topup') drawTopup();
+}
+
 function manageEl() {
   const h = ui.h;
   const edit = async (t, body) => {

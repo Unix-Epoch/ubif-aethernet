@@ -5,10 +5,12 @@
   store can reach these routes, so a person choosing the request is the check. Nothing here or there ever confirms a PO: a person does that in
   Portal, which is what sends it to the vendor.
 
-  Tables (migrations/2026-12-05-po-drafts.sql): po_requests (the queue) and po_drafts (POs Aethernet made, the only ones a request
-  may edit).
+  Tables (migrations/2026-12-05-po-drafts.sql, 2026-12-06-po-request-source.sql): po_requests (the queue) and po_drafts (POs
+  Aethernet made, the only ones a request may edit).
+  Who sent it (Dec 6): source ai (the AI connector; the agent must sign it, signature) or admin (the admin site's Top-up tab). The
+  store browser shows that on the AI order card's buttons and leaves it as a note on the PO in Portal (noteFor).
   Store side (mounted by retraceStore at /v1/:store/tracker/retrace/…):
-    GET  /retrace/po-requests                → { requests: [{ id, kind, po, lines, by, at }] }   pending, oldest first
+    GET  /retrace/po-requests                → { requests: [{ id, kind, po, lines, by, at, source, signature }] }   pending, oldest first
     POST /retrace/po-request/claim { id, by }   → { request: { id, kind, po, lines } }   the one a person picked, theirs for CLAIM_MIN
     POST /retrace/po-request { id, po?, error?, lines? }   → { ok }   done (po set) or failed (error); a made PO goes in po_drafts
     POST /retrace/po-draft { po, source }   → { ok }   a draft the browser made itself (the Top-up card)
@@ -35,11 +37,24 @@ export function cleanLines(v, { zero = false } = {}) {
   return out;
 }
 
-const shown = (r) => ({ id: r.id, kind: r.kind, po: r.po || null, lines: JSON.parse(r.lines), by: r.by, at: r.at, status: r.status, result: r.result ? JSON.parse(r.result) : null, done_at: r.done_at || null });
+export const SOURCES = ['ai', 'admin'], SIGN_MAX = 60;
+
+// A signature an AI agent gives: one line of plain text, 2 to SIGN_MAX characters.
+export function cleanSignature(v) {
+  const s = String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (s.length < 2 || s.length > SIGN_MAX) throw bad('signature: your name and model, 2 to ' + SIGN_MAX + ' characters');
+  return s;
+}
+
+const shown = (r) => ({ id: r.id, kind: r.kind, po: r.po || null, lines: JSON.parse(r.lines), by: r.by, at: r.at, source: r.source || 'ai', signature: r.signature || null, status: r.status, result: r.result ? JSON.parse(r.result) : null, done_at: r.done_at || null });
 
 // Files a request. kind create: lines; kind edit: po (a draft Aethernet made at this store) and lines (qty 0 removes).
-export async function fileRequest(T, store, { kind, po, lines }, by, now = Date.now()) {
+// source ai needs the agent's signature; admin (create only) has none.
+export async function fileRequest(T, store, { kind, po, lines, source = 'ai', signature }, by, now = Date.now()) {
   if (kind !== 'create' && kind !== 'edit') throw bad('kind: create or edit');
+  if (!SOURCES.includes(source)) throw bad('source: ai or admin');
+  const sign = source === 'ai' ? cleanSignature(signature) : null;
+  if (source === 'admin' && kind !== 'create') throw bad('the admin site only makes new orders');
   const ls = cleanLines(lines, { zero: kind === 'edit' });
   let p = null;
   if (kind === 'edit') {
@@ -48,8 +63,8 @@ export async function fileRequest(T, store, { kind, po, lines }, by, now = Date.
     const own = await T.prepare('SELECT 1 FROM po_drafts WHERE store = ? AND po = ?').bind(store, p).first();
     if (!own) throw bad(p + ' was not made by Aethernet at ' + store + ', so it can\'t be edited here');
   }
-  const r = await T.prepare('INSERT INTO po_requests (store, kind, po, lines, by, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *')
-    .bind(store, kind, p, JSON.stringify(ls), clean(by, 120) || null, iso(now)).first();
+  const r = await T.prepare('INSERT INTO po_requests (store, kind, po, lines, by, at, source, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *')
+    .bind(store, kind, p, JSON.stringify(ls), clean(by, 120) || null, iso(now), source, sign).first();
   return shown(r);
 }
 
@@ -68,7 +83,7 @@ export async function pending(T, store, now = Date.now()) {
   await expire(T, store, now);
   await T.prepare("UPDATE po_requests SET status = 'pending', claimed_until = NULL WHERE store = ? AND status = 'working' AND claimed_until < ?").bind(store, iso(now)).run();
   const r = await T.prepare("SELECT * FROM po_requests WHERE store = ? AND status = 'pending' ORDER BY id").bind(store).all();
-  return r.results.map((x) => ({ id: x.id, kind: x.kind, po: x.po || null, lines: JSON.parse(x.lines), by: x.by, at: x.at }));
+  return r.results.map((x) => ({ id: x.id, kind: x.kind, po: x.po || null, lines: JSON.parse(x.lines), by: x.by, at: x.at, source: x.source || 'ai', signature: x.signature || null }));
 }
 
 // A person in Portal picked this request: it's theirs for CLAIM_MIN (a claim that runs out goes back to pending).
@@ -79,7 +94,7 @@ export async function claim(T, store, id, by, now = Date.now()) {
       WHERE id = ?2 AND store = ?1 AND (status = 'pending' OR (status = 'working' AND claimed_until < ?5)) RETURNING *`)
     .bind(store, id, iso(now + CLAIM_MIN * 60000), clean(by, 60) || null, iso(now)).first();
   if (!r) throw bad('that request is gone or being filed');
-  return { id: r.id, kind: r.kind, po: r.po || null, lines: JSON.parse(r.lines) };
+  return { id: r.id, kind: r.kind, po: r.po || null, lines: JSON.parse(r.lines), source: r.source || 'ai', signature: r.signature || null };
 }
 
 export async function finish(T, store, b, now = Date.now()) {

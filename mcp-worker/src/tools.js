@@ -20,7 +20,7 @@ import { pricesApi } from '../../tracker-worker/src/mobile-prices.js';
 import { runQuery, queryDescription } from './sql.js';
 import { workOrderNotes, searchNotes } from './notes.js';
 import { topup } from '../../tracker-worker/src/retrace-topup.js';
-import { fileRequest, listRequests, MAX_LINES, MAX_QTY } from '../../tracker-worker/src/po-drafts.js';
+import { fileRequest, listRequests, MAX_LINES, MAX_QTY, SIGN_MAX } from '../../tracker-worker/src/po-drafts.js';
 
 export const toolError = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -72,6 +72,7 @@ const STORE = { description: 'Store number. Defaults to the home store.', type: 
 const STORE_OR_ALL = { description: 'Store number, or "all" for every store you can see. Defaults to the home store.', oneOf: [{ type: 'integer' }, { type: 'string', enum: ['all'] }] };
 const LIMIT = { type: 'integer', minimum: 1, maximum: 100, description: 'Rows per page (default 25).' };
 const AFTER = { type: 'string', description: 'The "next" cursor from the previous page.' };
+const SIGN = { type: 'string', maxLength: SIGN_MAX, description: 'Sign the order with your own name and model as an AI agent (for example "Claude Opus 5.5"). Shown in Portal on the order.' };
 const LINES = (min) => ({ type: 'array', maxItems: MAX_LINES, description: 'Lines: [{ item: item number, qty: ' + min + '-' + MAX_QTY + ' }].',
   items: { type: 'object', properties: { item: { type: 'string', maxLength: 25 }, qty: { type: 'integer', minimum: min, maximum: MAX_QTY } }, required: ['item', 'qty'], additionalProperties: false } });
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -171,7 +172,7 @@ export const TOOLS = [
     description: 'Files a request for a Distro draft purchase order with these lines (or, without lines, the top-up plan\'s lines that aren\'t skipped). '
       + 'It waits until someone at the store files it in Portal (Create Purchase Order → AI order); check draft_requests for the PO number. It stays a draft: '
       + 'a person confirms it in Portal, which is what sends it. Requests not filed in 2 hours expire.',
-    inputSchema: obj({ store: STORE, lines: LINES(1) }),
+    inputSchema: obj({ store: STORE, lines: LINES(1), signature: SIGN }, ['signature']),
     run: async (ctx, a) => {
       const store = storeOf(ctx, a.store);
       let lines = a.lines;
@@ -179,15 +180,15 @@ export const TOOLS = [
         lines = (await topup(ctx.env.TR, store)).lines.filter((x) => !x.skip).map((x) => ({ item: x.item, qty: Math.min(x.qty, MAX_QTY) }));
         if (!lines.length) throw toolError('the top-up plan has nothing to order');
       }
-      return { request: await fileRequest(ctx.env.TR, store, { kind: 'create', lines }, ctx.who.email) };
+      return { request: await fileRequest(ctx.env.TR, store, { kind: 'create', lines, source: 'ai', signature: a.signature }, ctx.who.email) };
     },
   },
   {
     name: 'edit_draft_purchase_order', title: 'Change a draft PO\'s lines', pages: ['owner'], writes: true,
     description: 'Files a request to change the lines of a draft PO that Aethernet made: each item is set to qty (added if it isn\'t on the PO, '
       + 'removed at 0); items not listed stay as they are. Only while the PO is still a draft. Filed in Portal like draft_purchase_order.',
-    inputSchema: obj({ store: STORE, po: { type: 'string', maxLength: 24, description: 'The draft PO number.' }, lines: LINES(0) }, ['po', 'lines']),
-    run: async (ctx, a) => ({ request: await fileRequest(ctx.env.TR, storeOf(ctx, a.store), { kind: 'edit', po: a.po, lines: a.lines }, ctx.who.email) }),
+    inputSchema: obj({ store: STORE, po: { type: 'string', maxLength: 24, description: 'The draft PO number.' }, lines: LINES(0), signature: SIGN }, ['po', 'lines', 'signature']),
+    run: async (ctx, a) => ({ request: await fileRequest(ctx.env.TR, storeOf(ctx, a.store), { kind: 'edit', po: a.po, lines: a.lines, source: 'ai', signature: a.signature }, ctx.who.email) }),
   },
   {
     name: 'draft_requests', title: 'Draft PO requests', pages: ['owner'],
